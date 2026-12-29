@@ -6,3 +6,5 @@ allowBuilds:
   electron-winstaller: false
   esbuild: true
   "@tailwindcss/oxide": true
+minimumReleaseAgeExclude:
+  - '@reflux-studio/porto@0.1.0'
