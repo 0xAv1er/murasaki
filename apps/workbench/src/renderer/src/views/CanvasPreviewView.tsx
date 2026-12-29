@@ -34,6 +34,7 @@ import { useShallow } from "zustand/react/shallow";
 import { CanvasCommentPin } from "@/components/canvas/CanvasCommentPin";
 import { CanvasCommentsDrawer } from "@/components/canvas/CanvasCommentsDrawer";
 import { CanvasPageTreeMenu } from "@/components/canvas/CanvasPageTreeMenu";
+import { CommentComposer, type CommentDraftAttachment } from "@/components/canvas/CommentComposer";
 import {
   commentPinColorClass,
   commentRegionColorClass,
@@ -45,11 +46,7 @@ import {
 } from "@/components/canvas/canvas-geometry";
 import {
   type CanvasTreePageItem,
-  DS_LANGUAGE_SECTION_LABELS,
-  DS_LANGUAGE_SECTIONS,
   type DsLanguageSection,
-  makeDsCollectionPageId,
-  makeDsLanguagePageId,
   resolveCanvasBootPage,
 } from "@/components/canvas/canvas-page-tree-model";
 import {
@@ -124,38 +121,34 @@ const CanvasZoomPercent = memo(function CanvasZoomPercent({
   return <span className="w-9 text-right font-mono tabular-nums">{Math.round(k * 100)}%</span>;
 });
 
-function ColdStartCover({ previewDataUrl, ready }: { previewDataUrl?: string; ready: boolean }) {
-  const [mounted, setMounted] = useState(Boolean(previewDataUrl));
+function FrameLoadingOverlay({ ready }: { ready: boolean }) {
+  const [mounted, setMounted] = useState(!ready);
   const [fading, setFading] = useState(false);
   useEffect(() => {
-    if (!previewDataUrl) {
-      setMounted(false);
-      setFading(false);
-      return undefined;
-    }
     if (ready) {
       setFading(true);
       const timer = window.setTimeout(() => {
         setMounted(false);
         setFading(false);
-      }, 240);
+      }, 180);
       return () => window.clearTimeout(timer);
     }
     setMounted(true);
     setFading(false);
     return undefined;
-  }, [previewDataUrl, ready]);
-  if (!previewDataUrl || !mounted) return null;
+  }, [ready]);
+  if (!mounted) return null;
   return (
     <div
-      data-cold-start-cover="true"
+      data-frame-loading-overlay="true"
       aria-hidden="true"
       className={cn(
-        "pointer-events-none absolute inset-0 z-10 bg-cover bg-top transition-opacity duration-200",
+        "pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-card/95 transition-opacity duration-150",
         fading ? "opacity-0" : "opacity-100",
       )}
-      style={{ backgroundImage: `url(${previewDataUrl})` }}
-    />
+    >
+      <Loader2Icon className="size-4 animate-spin text-muted-foreground/70" />
+    </div>
   );
 }
 
@@ -163,7 +156,6 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
   const { t, locale } = useI18n();
   const {
     activeWorkspaceId,
-    workspaces,
     workspaceInspection,
     workspaceResolvedDs,
     canvasDoc,
@@ -195,6 +187,7 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
     refreshWorkspaceAndDrafts,
     setActiveCommentId,
     toggleCommentChecked,
+    setCheckedCommentIds,
     addComment,
     replyComment,
     editComment,
@@ -204,7 +197,6 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
   } = useWorkbenchStore(
     useShallow((s) => ({
       activeWorkspaceId: s.activeWorkspaceId,
-      workspaces: s.workspaces,
       workspaceInspection: s.workspaceInspection,
       workspaceResolvedDs: s.workspaceResolvedDs,
       canvasDoc: s.canvasDoc,
@@ -236,6 +228,7 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
       refreshWorkspaceAndDrafts: s.refreshWorkspaceAndDrafts,
       setActiveCommentId: s.setActiveCommentId,
       toggleCommentChecked: s.toggleCommentChecked,
+      setCheckedCommentIds: s.setCheckedCommentIds,
       addComment: s.addComment,
       replyComment: s.replyComment,
       editComment: s.editComment,
@@ -308,6 +301,20 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
     mimeType?: string;
   } | null>(null);
   const [inlineDraft, setInlineDraft] = useState<InlineDraftPopover | null>(null);
+  const [inspectedActionAnchor, setInspectedActionAnchor] = useState<{
+    frameId: string;
+    frameRect: { x: number; y: number; w: number; h: number };
+    payload: SandboxSelectedElement;
+    worldX: number;
+    worldY: number;
+    leftPercent: number;
+    topPercent: number;
+  } | null>(null);
+  useEffect(() => {
+    if (canvasTool !== "inspect" && presentTool !== "inspect") {
+      setInspectedActionAnchor(null);
+    }
+  }, [canvasTool, presentTool]);
   const [inlineCommentText, setInlineCommentText] = useState("");
   const [worldDrag, setWorldDrag] = useState<WorldRegionDragState | null>(null);
   const [replyDraftByCommentId, setReplyDraftByCommentId] = useState<Record<string, string>>({});
@@ -341,9 +348,6 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
   const activeServer = servers.find(
     (s) => s.alive && s.kind === "workspace" && s.workspaceId === activeWorkspaceId,
   );
-  const workspacePreviewDataUrl = workspaces.find(
-    (workspace) => workspace.id === activeWorkspaceId,
-  )?.previewDataUrl;
 
   const currentPresentEntry =
     presentNav.idx >= 0 ? (presentNav.entries[presentNav.idx] ?? null) : null;
@@ -465,6 +469,10 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
       closePresentMode();
       return;
     }
+    if (inspectedActionAnchor) {
+      setInspectedActionAnchor(null);
+      return;
+    }
     if (inlineDraft) {
       setInlineDraft(null);
       setInlineCommentText("");
@@ -476,6 +484,7 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
   }, [
     presentTargetId,
     closePresentMode,
+    inspectedActionAnchor,
     inlineDraft,
     selectedElements.length,
     clearSelectedElements,
@@ -577,12 +586,6 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
     [resolveEffectiveAppId, workspaceApps],
   );
 
-  const resolvedDsAssets = useMemo(() => workspaceResolvedDs?.assets ?? [], [workspaceResolvedDs]);
-  const workspaceDsSources = useMemo(
-    () => workspaceResolvedDs?.sources ?? [],
-    [workspaceResolvedDs],
-  );
-
   const {
     treePages,
     synthesizedFramesByPage,
@@ -612,110 +615,6 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
       });
     }
 
-    const existingIds = new Set(items.map((p) => p.id));
-
-    // Unified Design System language boards (5 standard pages per DS source) rendered inside SandboxRenderer iframes.
-    for (const source of workspaceDsSources) {
-      for (const section of DS_LANGUAGE_SECTIONS) {
-        const pageId = makeDsLanguagePageId(source.id, section);
-        if (existingIds.has(pageId)) continue;
-        existingIds.add(pageId);
-        items.push({
-          id: pageId,
-          name: DS_LANGUAGE_SECTION_LABELS[section],
-          kind: "ds-language",
-          dsId: source.id,
-          dsName: source.label,
-          dsSection: section,
-          subtitle:
-            source.kind === "local" ? "本地" : source.version ? `v${source.version}` : undefined,
-        });
-        const frameId = `__ds_frame__:${pageId}`;
-        const frame: CanvasFrame = {
-          title: `${source.label} · ${DS_LANGUAGE_SECTION_LABELS[section]}`,
-          page: pageId,
-          file: `__builtin__/ds-language/${source.id}/${section}`,
-          x: 0,
-          y: 0,
-          w: 980,
-          h: 900,
-        };
-        synthFrames.set(pageId, [[frameId, frame]]);
-        modeMap.set(frameId, "canvas");
-        dsLanguageMap.set(frameId, { dsId: source.id, section });
-      }
-    }
-
-    const collectionNameById = new Map<string, string>([
-      ["components", "组件"],
-      ["patterns", "页面模式"],
-      ["exemplars", "参考页"],
-      ["motions", "动效"],
-    ]);
-    for (const col of workspaceResolvedDs?.collections ?? []) {
-      collectionNameById.set(col.id, col.name);
-    }
-
-    const registerCollectionAsset = (asset: {
-      id: string;
-      collectionId: string;
-      name: string;
-      category?: string;
-      sourceId: string;
-      sourceLabel: string;
-      sourceKind: "local" | "upstream";
-      sourceFile?: string;
-      specimen?: { file: string; export?: string; props?: Record<string, unknown> };
-    }) => {
-      const entryFile = asset.specimen?.file ?? asset.sourceFile;
-      if (!entryFile) return;
-      const pageId = makeDsCollectionPageId(asset.sourceId, asset.collectionId, asset.id);
-      if (existingIds.has(pageId)) return;
-      existingIds.add(pageId);
-      const source = workspaceDsSources.find((item) => item.id === asset.sourceId);
-      items.push({
-        id: pageId,
-        name: asset.name || asset.id,
-        kind: "ds-collection",
-        collectionId: asset.collectionId,
-        collectionName: collectionNameById.get(asset.collectionId) ?? asset.collectionId,
-        subtitle: asset.category,
-        sourceLabel: source?.label ?? asset.sourceLabel,
-        dsId: asset.sourceId,
-        dsName: source?.label ?? asset.sourceLabel,
-      });
-      const dims =
-        asset.collectionId === "exemplars"
-          ? { w: 1280, h: 820 }
-          : asset.collectionId === "motions"
-            ? { w: 960, h: 640 }
-            : { w: 1120, h: 760 };
-      const mode: "canvas" | "component" =
-        asset.collectionId === "exemplars" ? "canvas" : "component";
-      const frameId = `__ds_frame__:${pageId}`;
-      const frame: CanvasFrame = {
-        title: asset.name || asset.id,
-        page: pageId,
-        file: entryFile,
-        ...(asset.specimen?.export ? { export: asset.specimen.export } : {}),
-        ...(asset.specimen?.props ? { props: asset.specimen.props } : {}),
-        x: 0,
-        y: 0,
-        w: dims.w,
-        h: dims.h,
-      };
-      synthFrames.set(pageId, [[frameId, frame]]);
-      modeMap.set(frameId, mode);
-      sourceMap.set(
-        frameId,
-        asset.sourceKind === "local" ? `local:${asset.sourceId}` : asset.sourceId,
-      );
-    };
-
-    for (const asset of resolvedDsAssets) {
-      registerCollectionAsset(asset);
-    }
-
     return {
       treePages: items,
       synthesizedFramesByPage: synthFrames,
@@ -723,7 +622,7 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
       frameModeById: modeMap,
       dsLanguageFrameById: dsLanguageMap,
     };
-  }, [canvasDoc, resolvedDsAssets, workspaceDsSources, workspaceResolvedDs?.collections]);
+  }, [canvasDoc]);
 
   const allFramesById = useMemo(() => {
     const map = new Map<string, CanvasFrame>();
@@ -917,10 +816,8 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
         setCanvasTool("interact");
       } else if (lower === "h" || code === "KeyH") {
         setCanvasTool("hand");
-      } else if (lower === "i" || code === "KeyI") {
+      } else if (lower === "i" || code === "KeyI" || lower === "c" || code === "KeyC") {
         setCanvasTool("inspect");
-      } else if (lower === "c" || code === "KeyC") {
-        setCanvasTool("comment");
       }
     },
     [
@@ -987,10 +884,8 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
         setCanvasTool("interact");
       } else if (lower === "h" || code === "KeyH") {
         setCanvasTool("hand");
-      } else if (lower === "i" || code === "KeyI") {
+      } else if (lower === "i" || code === "KeyI" || lower === "c" || code === "KeyC") {
         setCanvasTool("inspect");
-      } else if (lower === "c" || code === "KeyC") {
-        setCanvasTool("comment");
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1031,8 +926,8 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
     reader.readAsDataURL(file);
   };
 
-  const handleSubmitDrawerComment = async () => {
-    const trimmed = commentText.trim();
+  const handleSubmitDrawerComment = async (body: string, attachments: CommentDraftAttachment[]) => {
+    const trimmed = body.trim();
     if (!trimmed) return;
     const primaryEl = selectedElements[selectedElements.length - 1];
     const useElementAnchor = Boolean(primaryEl);
@@ -1055,21 +950,18 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
     await addComment({
       anchor,
       body: trimmed,
-      attachments: attachment ? [attachment] : undefined,
+      attachments: attachments.length > 0 ? attachments : undefined,
     });
-    setCommentText("");
-    setAttachment(null);
   };
 
-  const handleSubmitInlineComment = async () => {
-    if (!inlineDraft || !inlineCommentText.trim()) return;
+  const handleSubmitInlineComment = async (body: string, attachments: CommentDraftAttachment[]) => {
+    if (!inlineDraft || !body.trim()) return;
     const created = await addComment({
       anchor: inlineDraft.anchor,
-      body: inlineCommentText.trim(),
-      attachments: inlineDraft.attachment ? [inlineDraft.attachment] : undefined,
+      body: body.trim(),
+      attachments: attachments.length > 0 ? attachments : undefined,
     });
     setInlineDraft(null);
-    setInlineCommentText("");
     if (created) {
       setRightDrawer("comments");
       setActiveCommentId(created.id);
@@ -1223,7 +1115,11 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
   };
 
   const handleWorldCommentPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || isHandActive || canvasTool !== "comment") return;
+    if (inspectedActionAnchor) {
+      setInspectedActionAnchor(null);
+    }
+    if (e.button !== 0 || isHandActive || (canvasTool !== "comment" && canvasTool !== "inspect"))
+      return;
     const pt = clientToWorldPoint(e.clientX, e.clientY);
     if (!pt) return;
     e.stopPropagation();
@@ -1339,41 +1235,21 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
             <XIcon className="size-3.5" />
           </button>
         </div>
-        <Textarea
+        <CommentComposer
           autoFocus
-          data-inline-comment-input
+          compact
           rows={3}
-          value={inlineCommentText}
-          onChange={(e) => setInlineCommentText(e.target.value)}
-          onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-              e.preventDefault();
-              void handleSubmitInlineComment();
-            }
-          }}
+          inputDataAttr="data-inline-comment-input"
+          submitDataAttr="data-inline-comment-submit"
           placeholder={t("canvas.commentPlaceholder")}
-          className="resize-none text-xs"
+          submitLabel={t("canvas.postComment")}
+          cancelLabel={t("common.cancel")}
+          initialAttachments={draft.attachment ? [draft.attachment] : undefined}
+          onCancel={() => {
+            setInlineDraft(null);
+          }}
+          onSubmit={handleSubmitInlineComment}
         />
-        <div className="mt-2 flex items-center justify-end gap-1.5">
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => {
-              setInlineDraft(null);
-              setInlineCommentText("");
-            }}
-          >
-            {t("common.cancel")}
-          </Button>
-          <Button
-            size="xs"
-            data-inline-comment-submit
-            disabled={!inlineCommentText.trim()}
-            onClick={() => void handleSubmitInlineComment()}
-          >
-            {t("canvas.postComment")}
-          </Button>
-        </div>
       </div>
     );
   };
@@ -1804,15 +1680,11 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
           onToggleShowClosed={() => setShowClosedComments((prev) => !prev)}
           onClose={() => setRightDrawer(null)}
           selectedElementsCount={selectedElements.length}
-          commentText={commentText}
-          onCommentTextChange={setCommentText}
-          attachment={attachment}
-          onClearAttachment={() => setAttachment(null)}
-          onFileAttach={handleFileAttach}
           onSubmitDrawerComment={handleSubmitDrawerComment}
           checkedCommentIds={checkedCommentIds}
           activeCommentId={activeCommentId}
           onToggleCommentChecked={toggleCommentChecked}
+          onSetCheckedCommentIds={setCheckedCommentIds}
           onSelectComment={setActiveCommentId}
           onRunEditComment={(prompt, commentId) => {
             setSidebarOpen(true);
@@ -1835,13 +1707,11 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
             await editComment(id, body);
             setEditingCommentId(null);
           }}
-          replyDraftByCommentId={replyDraftByCommentId}
-          onReplyDraftChange={(id, value) =>
-            setReplyDraftByCommentId((prev) => ({ ...prev, [id]: value }))
-          }
-          onReplySubmit={(id, body) => {
-            setReplyDraftByCommentId((prev) => ({ ...prev, [id]: "" }));
-            void replyComment(id, { body });
+          onReplySubmit={(id, body, attachments) => {
+            void replyComment(id, {
+              body,
+              attachments: attachments.length > 0 ? attachments : undefined,
+            });
           }}
           onFocusChat={() => {
             setSidebarOpen(true);
@@ -2284,8 +2154,39 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
                             onSelectElement={(payload) => {
                               if (canvasTool !== "inspect") return;
                               setSelectedFrameId(frameId);
-                              setRightDrawer("inspect");
-                              void resolveSelectedElement({ ...payload, frameId });
+                              setInlineDraft(null);
+                              const bounds = payload.bounds;
+                              const worldX =
+                                rect.x + (bounds ? bounds.x + bounds.width / 2 : rect.w * 0.5);
+                              const worldY =
+                                rect.y + (bounds ? bounds.y + bounds.height : rect.h * 0.5);
+                              const leftPercent = bounds
+                                ? Math.max(
+                                    4,
+                                    Math.min(
+                                      96,
+                                      ((bounds.x + bounds.width / 2) / Math.max(1, rect.w)) * 100,
+                                    ),
+                                  )
+                                : 50;
+                              const topPercent = bounds
+                                ? Math.max(
+                                    4,
+                                    Math.min(
+                                      96,
+                                      ((bounds.y + bounds.height) / Math.max(1, rect.h)) * 100,
+                                    ),
+                                  )
+                                : 50;
+                              setInspectedActionAnchor({
+                                frameId,
+                                frameRect: rect,
+                                payload,
+                                worldX,
+                                worldY,
+                                leftPercent,
+                                topPercent,
+                              });
                             }}
                             onCommentElement={(payload) => {
                               if (canvasTool !== "comment") return;
@@ -2348,7 +2249,7 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
                           )}
                         />
                       )}
-                      <ColdStartCover previewDataUrl={workspacePreviewDataUrl} ready={frameReady} />
+                      <FrameLoadingOverlay ready={frameReady} />
                     </div>
                   ) : (
                     <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-card p-8 text-center">
@@ -2359,7 +2260,6 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
                       {!activeServer && (
                         <Loader2Icon className="size-4 animate-spin text-muted-foreground" />
                       )}
-                      <ColdStartCover previewDataUrl={workspacePreviewDataUrl} ready={false} />
                     </div>
                   )}
                 </div>
@@ -2394,8 +2294,11 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
                               onExpandChange={(cid, expanded) =>
                                 handleCommentExpandChange(frameId, cid, expanded)
                               }
-                              onReply={(cid, body) => {
-                                void replyComment(cid, { body });
+                              onReply={(cid, body, attachments) => {
+                                void replyComment(cid, {
+                                  body,
+                                  attachments: attachments?.length ? attachments : undefined,
+                                });
                               }}
                               onRunEdit={(prompt, commentId) => {
                                 setSidebarOpen(true);
@@ -2502,8 +2405,11 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
                               onExpandChange={(cid, expanded) =>
                                 handleCommentExpandChange(frameId, cid, expanded)
                               }
-                              onReply={(cid, body) => {
-                                void replyComment(cid, { body });
+                              onReply={(cid, body, attachments) => {
+                                void replyComment(cid, {
+                                  body,
+                                  attachments: attachments?.length ? attachments : undefined,
+                                });
                               }}
                               onRunEdit={(prompt, commentId) => {
                                 setSidebarOpen(true);
@@ -2668,8 +2574,7 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
             [
               { id: "interact", icon: MousePointer2Icon, label: "交互 (V)" },
               { id: "hand", icon: HandIcon, label: t("canvas.toolHand") },
-              { id: "inspect", icon: CrosshairIcon, label: t("canvas.toolInspect") },
-              { id: "comment", icon: MessageCirclePlusIcon, label: t("canvas.toolComment") },
+              { id: "inspect", icon: CrosshairIcon, label: "检视与评论 (I / C · 按住 Alt 切层级)" },
             ] as Array<{ id: CanvasTool; icon: typeof HandIcon; label: string }>
           ).map((tool) => {
             const Icon = tool.icon;
@@ -2709,9 +2614,7 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
               <FrameIcon className="size-5" />
             </span>
             <div className="text-sm font-medium text-foreground">{t("canvas.emptyTitle")}</div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              {t("canvas.emptyDesc")}
-            </p>
+            <p className="text-xs leading-relaxed text-muted-foreground">{t("canvas.emptyDesc")}</p>
           </div>
         </div>
       )}
@@ -2819,804 +2722,944 @@ export const CanvasPreviewView = memo(function CanvasPreviewView() {
         </div>
       )}
 
-      {/* Unified Screen-Projected Inline Comment Popover (always above frames, clamped inside viewport) */}
-        {!isPresentOpen &&
-          inlineDraft &&
-          inlineDraft.worldX !== undefined &&
-          inlineDraft.worldY !== undefined &&
-          (() => {
-            const rawLeft = view.x + inlineDraft.worldX * view.k + 12;
-            const rawTop = view.y + inlineDraft.worldY * view.k + 8;
-            const maxLeft = Math.max(12, viewportSize.width - 304);
-            const maxTop = Math.max(56, viewportSize.height - 210);
-            return renderInlinePopover(inlineDraft, {
-              left: Math.max(12, Math.min(maxLeft, rawLeft)),
-              top: Math.max(56, Math.min(maxTop, rawTop)),
-            });
-          })()}
-
-        {/* Subtle Router Intercept Hint in Canvas Mode */}
-        {navIntentToast && (
-          <div
-            data-canvas-chrome
-            className="pointer-events-none absolute top-16 left-1/2 z-30 -translate-x-1/2"
-          >
-            <div className="rounded-lg bg-dock px-3.5 py-2 text-xs text-dock-foreground shadow-lg">
-              {navIntentToast}
-            </div>
-          </div>
-        )}
-
-        {/* Bottom-Center Ryugi-Style In-Canvas Choice Submit Bar */}
-        {choiceGroups.length > 0 && !presentTargetId && !isChoiceLocked && (
-          <div
-            data-canvas-chrome
-            data-choice-submit-bar
-            className="pointer-events-none absolute inset-x-0 bottom-5 z-20 flex justify-center px-4"
-          >
-            <div className="pointer-events-auto flex h-11 max-w-full items-center gap-3 rounded-xl bg-[#18181b] px-4 text-[13px] text-white shadow-xl">
-              <span className="font-medium">
-                方案比选 · 已选 {chosenGroupCount} / {choiceGroups.length}
+      {/* Unified Floating Action Bar Below Inspected Element (Add to Chat / Comment) */}
+      {!isPresentOpen &&
+        inspectedActionAnchor &&
+        (() => {
+          const rawLeft = view.x + inspectedActionAnchor.worldX * view.k;
+          const rawTop = view.y + inspectedActionAnchor.worldY * view.k + 10;
+          const maxLeft = Math.max(130, viewportSize.width - 130);
+          const maxTop = Math.max(56, viewportSize.height - 56);
+          const clampedLeft = Math.max(130, Math.min(maxLeft, rawLeft));
+          const clampedTop = Math.max(56, Math.min(maxTop, rawTop));
+          const elLabel =
+            inspectedActionAnchor.payload.componentName ||
+            inspectedActionAnchor.payload.tagName ||
+            "元素";
+          return (
+            <div
+              data-canvas-chrome
+              data-inspect-action-bar
+              onPointerDown={(e) => e.stopPropagation()}
+              style={{ left: clampedLeft, top: clampedTop }}
+              className="studio-pill absolute z-30 flex -translate-x-1/2 items-center gap-1 rounded-xl px-1.5 py-1"
+            >
+              <span className="max-w-28 truncate px-1.5 font-mono text-[11px] text-muted-foreground">
+                {elLabel}
               </span>
-              {choiceGroups.some(([, g]) => Boolean(g.recommend)) &&
-                chosenGroupCount < choiceGroups.length && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next: Record<string, string | null> = { ...selectedChoices };
-                      for (const [gid, g] of choiceGroups) {
-                        if (!next[gid] && g.recommend) next[gid] = g.recommend;
-                      }
-                      setSelectedChoices(next);
-                    }}
-                    className="h-7 rounded-md bg-white/10 px-2.5 text-xs text-white/90 transition-colors hover:bg-white/20"
-                  >
-                    采用推荐
-                  </button>
-                )}
-              <span className="h-4 w-px bg-white/15" />
+              <span className="h-3.5 w-px bg-border" />
               <button
                 type="button"
-                disabled={
-                  chosenGroupCount === 0 && !choiceGroups.some(([, g]) => Boolean(g.recommend))
-                }
-                onClick={handleSubmitCanvasChoices}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[#c65d3b] px-3 text-xs font-medium text-white transition-colors hover:bg-[#b55232] disabled:pointer-events-none disabled:opacity-45"
+                onClick={() => {
+                  const anchor = inspectedActionAnchor;
+                  setInspectedActionAnchor(null);
+                  setRightDrawer("inspect");
+                  void resolveSelectedElement({
+                    ...anchor.payload,
+                    frameId: anchor.frameId,
+                    append: true,
+                  });
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-lg bg-foreground px-2.5 text-xs font-medium text-background transition-opacity hover:opacity-90"
               >
-                <SendIcon className="size-3" />
-                <span>确认选择并发送给 AI</span>
+                <CrosshairIcon className="size-3" />
+                <span>添加到会话</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const anchor = inspectedActionAnchor;
+                  setInspectedActionAnchor(null);
+                  void handleFrameCommentElement(anchor.frameId, anchor.frameRect, anchor.payload);
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+              >
+                <MessageCirclePlusIcon className="size-3.5 text-muted-foreground" />
+                <span>评论</span>
               </button>
             </div>
+          );
+        })()}
+
+      {/* Unified Screen-Projected Inline Comment Popover (always above frames, clamped inside viewport) */}
+      {!isPresentOpen &&
+        inlineDraft &&
+        inlineDraft.worldX !== undefined &&
+        inlineDraft.worldY !== undefined &&
+        (() => {
+          const rawLeft = view.x + inlineDraft.worldX * view.k + 12;
+          const rawTop = view.y + inlineDraft.worldY * view.k + 8;
+          const maxLeft = Math.max(12, viewportSize.width - 304);
+          const maxTop = Math.max(56, viewportSize.height - 210);
+          return renderInlinePopover(inlineDraft, {
+            left: Math.max(12, Math.min(maxLeft, rawLeft)),
+            top: Math.max(56, Math.min(maxTop, rawTop)),
+          });
+        })()}
+
+      {/* Subtle Router Intercept Hint in Canvas Mode */}
+      {navIntentToast && (
+        <div
+          data-canvas-chrome
+          className="pointer-events-none absolute top-16 left-1/2 z-30 -translate-x-1/2"
+        >
+          <div className="rounded-lg bg-dock px-3.5 py-2 text-xs text-dock-foreground shadow-lg">
+            {navIntentToast}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* In-Panel Focused Preview Overlay: keeps outer App topbar & single left AcpSidebar intact */}
-        {isPresentOpen && (
-          <section
-            data-canvas-chrome
-            aria-label={t("canvas.presentAria")}
-            className="absolute inset-0 z-30 flex flex-col bg-background"
-          >
-            {/* Top-Left Focused Preview Pill (Unified CanvasPageTreeMenu + Tools + Shell-Only Switcher) */}
-            <div
-              data-canvas-chrome
-              onPointerDown={(e) => e.stopPropagation()}
-              className="studio-pill absolute top-3 left-3 z-40 flex h-10 items-center gap-1.5 rounded-xl px-2"
-            >
-              <CanvasPageTreeMenu
-                pages={presentTreePages}
-                apps={workspaceApps}
-                currentPageId={presentActiveTreeId}
-                onSelectPage={handleSelectPresentMenuItem}
-                onMenuOpenChange={(open) => {
-                  if (!open) menuClosedAtRef.current = Date.now();
-                }}
-                fallbackLabel={t("canvas.livePrototype")}
-              />
-
-              {isPresentIframe && presentTargetId && (
-                <>
-                  <span className="h-4 w-px bg-border" />
-
-                  <div className="flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      disabled={!canPresentBack}
-                      onClick={() => setPresentNav((p) => ({ ...p, idx: Math.max(0, p.idx - 1) }))}
-                      title={t("canvas.presentBack")}
-                      className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
-                    >
-                      <ArrowLeftIcon className="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canPresentForward}
-                      onClick={() =>
-                        setPresentNav((p) => ({
-                          ...p,
-                          idx: Math.min(p.entries.length - 1, p.idx + 1),
-                        }))
-                      }
-                      title={t("canvas.presentForward")}
-                      className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
-                    >
-                      <ArrowRightIcon className="size-3.5" />
-                    </button>
-                  </div>
-
-                  <span className="h-4 w-px bg-border" />
-
-                  <div className="flex items-center gap-0.5">
-                    {(
-                      [
-                        { id: "interact", icon: MousePointer2Icon, label: "交互 (V)" },
-                        { id: "inspect", icon: CrosshairIcon, label: t("canvas.toolInspect") },
-                        {
-                          id: "comment",
-                          icon: MessageCirclePlusIcon,
-                          label: t("canvas.toolComment"),
-                        },
-                      ] as const
-                    ).map((tool) => {
-                      const Icon = tool.icon;
-                      const active = presentTool === tool.id;
-                      return (
-                        <button
-                          key={tool.id}
-                          type="button"
-                          data-present-tool={tool.id}
-                          title={tool.label}
-                          aria-label={tool.label}
-                          aria-pressed={active}
-                          onClick={() => setPresentTool(tool.id)}
-                          className={cn(
-                            "flex size-7 items-center justify-center rounded-md transition-colors",
-                            active
-                              ? "bg-accent text-foreground"
-                              : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                          )}
-                        >
-                          <Icon className="size-3.5" />
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {!isPresentDsFrame && compatibleShells.length > 1 && (
-                    <>
-                      <span className="h-4 w-px bg-border" />
-                      <Select
-                        value={effectivePresentShell}
-                        onValueChange={(nextShell) =>
-                          setPresentShellOverride(nextShell as FrameShell)
-                        }
-                      >
-                        <SelectTrigger
-                          size="sm"
-                          className="h-7 w-32 text-xs"
-                          title="窗口外观 / 设备壳"
-                        >
-                          <FrameIcon className="size-3 text-muted-foreground" />
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            {compatibleShells.map((shell) => (
-                              <SelectItem key={shell} value={shell}>
-                                {SHELL_LABELS[shell]}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </>
-                  )}
-                </>
-              )}
-
-              {presentDsLanguageFrame && (
-                <span className="font-mono text-[11px] text-muted-foreground">
-                  {presentDsLanguageFrame.dsId} · {presentDsLanguageFrame.section}
-                </span>
-              )}
-            </div>
-
-            {/* Top-Right Focused Preview Pill */}
-            <div
-              data-canvas-chrome
-              onPointerDown={(e) => e.stopPropagation()}
-              className="studio-pill absolute top-3 right-3 z-40 flex h-10 items-center gap-1.5 rounded-xl px-2"
-            >
-              {isPresentIframe && (
+      {/* Bottom-Center Ryugi-Style In-Canvas Choice Submit Bar */}
+      {choiceGroups.length > 0 && !presentTargetId && !isChoiceLocked && (
+        <div
+          data-canvas-chrome
+          data-choice-submit-bar
+          className="pointer-events-none absolute inset-x-0 bottom-5 z-20 flex justify-center px-4"
+        >
+          <div className="pointer-events-auto flex h-11 max-w-full items-center gap-3 rounded-xl bg-[#18181b] px-4 text-[13px] text-white shadow-xl">
+            <span className="font-medium">
+              方案比选 · 已选 {chosenGroupCount} / {choiceGroups.length}
+            </span>
+            {choiceGroups.some(([, g]) => Boolean(g.recommend)) &&
+              chosenGroupCount < choiceGroups.length && (
                 <button
                   type="button"
-                  onClick={() => setRightDrawer(rightDrawer === "inspect" ? null : "inspect")}
-                  title="元素检视与 AI 上下文"
-                  aria-pressed={rightDrawer === "inspect"}
-                  className={cn(
-                    "relative flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors",
-                    rightDrawer === "inspect"
-                      ? "bg-accent font-medium text-foreground"
-                      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                  )}
+                  onClick={() => {
+                    const next: Record<string, string | null> = { ...selectedChoices };
+                    for (const [gid, g] of choiceGroups) {
+                      if (!next[gid] && g.recommend) next[gid] = g.recommend;
+                    }
+                    setSelectedChoices(next);
+                  }}
+                  className="h-7 rounded-md bg-white/10 px-2.5 text-xs text-white/90 transition-colors hover:bg-white/20"
                 >
-                  <CrosshairIcon className="size-3.5" />
-                  <span>检视</span>
-                  {selectedElements.length > 0 && (
-                    <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-[#0D99FF] px-1 text-[10px] font-semibold tabular-nums text-white">
-                      {selectedElements.length}
-                    </span>
-                  )}
+                  采用推荐
                 </button>
               )}
+            <span className="h-4 w-px bg-white/15" />
+            <button
+              type="button"
+              disabled={
+                chosenGroupCount === 0 && !choiceGroups.some(([, g]) => Boolean(g.recommend))
+              }
+              onClick={handleSubmitCanvasChoices}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[#c65d3b] px-3 text-xs font-medium text-white transition-colors hover:bg-[#b55232] disabled:pointer-events-none disabled:opacity-45"
+            >
+              <SendIcon className="size-3" />
+              <span>确认选择并发送给 AI</span>
+            </button>
+          </div>
+        </div>
+      )}
 
+      {/* In-Panel Focused Preview Overlay: keeps outer App topbar & single left AcpSidebar intact */}
+      {isPresentOpen && (
+        <section
+          data-canvas-chrome
+          aria-label={t("canvas.presentAria")}
+          className="absolute inset-0 z-30 flex flex-col bg-background"
+        >
+          {/* Top-Left Focused Preview Pill (Unified CanvasPageTreeMenu + Tools + Shell-Only Switcher) */}
+          <div
+            data-canvas-chrome
+            onPointerDown={(e) => e.stopPropagation()}
+            className="studio-pill absolute top-3 left-3 z-40 flex h-10 items-center gap-1.5 rounded-xl px-2"
+          >
+            <CanvasPageTreeMenu
+              pages={presentTreePages}
+              apps={workspaceApps}
+              currentPageId={presentActiveTreeId}
+              onSelectPage={handleSelectPresentMenuItem}
+              onMenuOpenChange={(open) => {
+                if (!open) menuClosedAtRef.current = Date.now();
+              }}
+              fallbackLabel={t("canvas.livePrototype")}
+            />
+
+            {isPresentIframe && presentTargetId && (
+              <>
+                <span className="h-4 w-px bg-border" />
+
+                <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    disabled={!canPresentBack}
+                    onClick={() => setPresentNav((p) => ({ ...p, idx: Math.max(0, p.idx - 1) }))}
+                    title={t("canvas.presentBack")}
+                    className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+                  >
+                    <ArrowLeftIcon className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canPresentForward}
+                    onClick={() =>
+                      setPresentNav((p) => ({
+                        ...p,
+                        idx: Math.min(p.entries.length - 1, p.idx + 1),
+                      }))
+                    }
+                    title={t("canvas.presentForward")}
+                    className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+                  >
+                    <ArrowRightIcon className="size-3.5" />
+                  </button>
+                </div>
+
+                <span className="h-4 w-px bg-border" />
+
+                <div className="flex items-center gap-0.5">
+                  {(
+                    [
+                      { id: "interact", icon: MousePointer2Icon, label: "交互 (V)" },
+                      {
+                        id: "inspect",
+                        icon: CrosshairIcon,
+                        label: "检视与评论 (I / C · 按住 Alt 切层级)",
+                      },
+                    ] as const
+                  ).map((tool) => {
+                    const Icon = tool.icon;
+                    const active = presentTool === tool.id;
+                    return (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        data-present-tool={tool.id}
+                        title={tool.label}
+                        aria-label={tool.label}
+                        aria-pressed={active}
+                        onClick={() => setPresentTool(tool.id)}
+                        className={cn(
+                          "flex size-7 items-center justify-center rounded-md transition-colors",
+                          active
+                            ? "bg-accent text-foreground"
+                            : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                        )}
+                      >
+                        <Icon className="size-3.5" />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {!isPresentDsFrame && compatibleShells.length > 1 && (
+                  <>
+                    <span className="h-4 w-px bg-border" />
+                    <Select
+                      value={effectivePresentShell}
+                      onValueChange={(nextShell) =>
+                        setPresentShellOverride(nextShell as FrameShell)
+                      }
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        className="h-7 w-32 text-xs"
+                        title="窗口外观 / 设备壳"
+                      >
+                        <FrameIcon className="size-3 text-muted-foreground" />
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {compatibleShells.map((shell) => (
+                            <SelectItem key={shell} value={shell}>
+                              {SHELL_LABELS[shell]}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </>
+                )}
+              </>
+            )}
+
+            {presentDsLanguageFrame && (
+              <span className="font-mono text-[11px] text-muted-foreground">
+                {presentDsLanguageFrame.dsId} · {presentDsLanguageFrame.section}
+              </span>
+            )}
+          </div>
+
+          {/* Top-Right Focused Preview Pill */}
+          <div
+            data-canvas-chrome
+            onPointerDown={(e) => e.stopPropagation()}
+            className="studio-pill absolute top-3 right-3 z-40 flex h-10 items-center gap-1.5 rounded-xl px-2"
+          >
+            {isPresentIframe && (
               <button
                 type="button"
-                onClick={() => setRightDrawer(rightDrawer === "comments" ? null : "comments")}
-                title={t("canvas.toggleInspector")}
-                aria-pressed={rightDrawer === "comments"}
+                onClick={() => setRightDrawer(rightDrawer === "inspect" ? null : "inspect")}
+                title="元素检视与 AI 上下文"
+                aria-pressed={rightDrawer === "inspect"}
                 className={cn(
                   "relative flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors",
-                  rightDrawer === "comments"
+                  rightDrawer === "inspect"
                     ? "bg-accent font-medium text-foreground"
                     : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                 )}
               >
-                <MessageSquareIcon className="size-3.5" />
-                <span>{t("canvas.commentsPill")}</span>
-                {activeComments.length > 0 && (
-                  <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold tabular-nums text-primary-foreground">
-                    {activeComments.length}
+                <CrosshairIcon className="size-3.5" />
+                <span>检视</span>
+                {selectedElements.length > 0 && (
+                  <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-[#0D99FF] px-1 text-[10px] font-semibold tabular-nums text-white">
+                    {selectedElements.length}
                   </span>
                 )}
               </button>
+            )}
 
-              {isPresentIframe &&
-                presentationFlows.length > 0 &&
-                !tourFlowId &&
-                (presentationFlows.length === 1 ? (
-                  <Button
-                    size="xs"
-                    onClick={() => {
-                      const first = presentationFlows[0];
-                      if (first) startTour(first.id);
-                    }}
-                  >
-                    <PlayIcon data-icon="inline-start" /> {t("canvas.playWalkthrough")}
-                  </Button>
-                ) : (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button size="xs">
-                        <PlayIcon data-icon="inline-start" /> {t("canvas.walkthroughs")}
-                        <ChevronDownIcon className="size-3" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-60">
-                      {presentationFlows.map((flow) => (
-                        <DropdownMenuItem key={flow.id} onClick={() => startTour(flow.id)}>
-                          <PlayIcon className="size-3.5" />
-                          <span className="truncate">{flow.title}</span>
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                ))}
+            <button
+              type="button"
+              onClick={() => setRightDrawer(rightDrawer === "comments" ? null : "comments")}
+              title={t("canvas.toggleInspector")}
+              aria-pressed={rightDrawer === "comments"}
+              className={cn(
+                "relative flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors",
+                rightDrawer === "comments"
+                  ? "bg-accent font-medium text-foreground"
+                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+              )}
+            >
+              <MessageSquareIcon className="size-3.5" />
+              <span>{t("canvas.commentsPill")}</span>
+              {activeComments.length > 0 && (
+                <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold tabular-nums text-primary-foreground">
+                  {activeComments.length}
+                </span>
+              )}
+            </button>
 
-              <span className="h-4 w-px bg-border" />
-
-              <Button size="xs" variant="outline" onClick={closePresentMode}>
-                <Minimize2Icon data-icon="inline-start" /> {t("canvas.exitPresent")}
-              </Button>
-            </div>
-
-            <div className="flex min-h-0 flex-1 overflow-hidden">
-              {isPresentIframe &&
-              presentTargetId &&
-              activeServer &&
-              (presentRenderTarget || presentBuiltinBoardSrc) ? (
-                <div
-                  ref={setPresentStageEl}
-                  className={cn(
-                    "canvas-dot-grid relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-6 pt-16",
-                    orderedPresentFrames.length > 1 ? "pb-16" : "pb-6",
-                  )}
+            {isPresentIframe &&
+              presentationFlows.length > 0 &&
+              !tourFlowId &&
+              (presentationFlows.length === 1 ? (
+                <Button
+                  size="xs"
+                  onClick={() => {
+                    const first = presentationFlows[0];
+                    if (first) startTour(first.id);
+                  }}
                 >
-                  {(() => {
-                    const presentFrameW = presentFrame?.w ?? 1440;
-                    const presentFrameH = presentFrame?.h ?? 900;
-                    const shellOuter = getShellOuterDimensions(
-                      presentFrameW,
-                      presentFrameH,
-                      effectivePresentShell,
-                    );
-                    const padX = 48;
-                    const padTop = 64;
-                    const padBottom = orderedPresentFrames.length > 1 ? 64 : 24;
-                    const availW = Math.max(160, presentStageSize.width - padX);
-                    const availH = Math.max(160, presentStageSize.height - padTop - padBottom);
-                    const presentScale =
-                      presentStageSize.width > 0 && presentStageSize.height > 0
-                        ? Math.min(availW / shellOuter.width, availH / shellOuter.height)
-                        : 1;
-                    const presentPinScale = Math.max(
-                      0.8,
-                      Math.min(1.6, 1 / Math.max(0.35, presentScale)),
-                    );
-                    const presentRect = { x: 0, y: 0, w: presentFrameW, h: presentFrameH };
-                    const presentSelectedSelectors = selectedElements
-                      .filter((el) => el.frameId === presentTargetId)
-                      .map((el) => el.selector);
-                    const hasExpandedPresentComment =
-                      Object.values(expandedCommentById).includes(presentTargetId);
-                    const isPresentFrozen =
-                      ((presentTool === "inspect" || presentTool === "comment") &&
-                        presentFrameHovered) ||
-                      presentSelectedSelectors.length > 0 ||
-                      inlineDraft?.frameId === presentTargetId ||
-                      hasExpandedPresentComment;
-                    const presentCommentAnchors = activeComments
-                      .filter(
-                        (
-                          c,
-                        ): c is typeof c & {
-                          anchor: Extract<CommentAnchor, { kind: "element" }>;
-                        } =>
-                          c.anchor.kind === "element" &&
-                          Boolean(c.anchor.selector) &&
-                          (c.anchor.frameId === presentTargetId || !c.anchor.frameId),
-                      )
-                      .map((c) => ({ id: c.id, selector: c.anchor.selector }));
-                    const presentLiveRects = commentAnchorRectsByFrame[presentTargetId] ?? {};
+                  <PlayIcon data-icon="inline-start" /> {t("canvas.playWalkthrough")}
+                </Button>
+              ) : (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="xs">
+                      <PlayIcon data-icon="inline-start" /> {t("canvas.walkthroughs")}
+                      <ChevronDownIcon className="size-3" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-60">
+                    {presentationFlows.map((flow) => (
+                      <DropdownMenuItem key={flow.id} onClick={() => startTour(flow.id)}>
+                        <PlayIcon className="size-3.5" />
+                        <span className="truncate">{flow.title}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ))}
 
-                    return (
+            <span className="h-4 w-px bg-border" />
+
+            <Button size="xs" variant="outline" onClick={closePresentMode}>
+              <Minimize2Icon data-icon="inline-start" /> {t("canvas.exitPresent")}
+            </Button>
+          </div>
+
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            {isPresentIframe &&
+            presentTargetId &&
+            activeServer &&
+            (presentRenderTarget || presentBuiltinBoardSrc) ? (
+              <div
+                ref={setPresentStageEl}
+                className={cn(
+                  "canvas-dot-grid relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-6 pt-16",
+                  orderedPresentFrames.length > 1 ? "pb-16" : "pb-6",
+                )}
+              >
+                {(() => {
+                  const presentFrameW = presentFrame?.w ?? 1440;
+                  const presentFrameH = presentFrame?.h ?? 900;
+                  const shellOuter = getShellOuterDimensions(
+                    presentFrameW,
+                    presentFrameH,
+                    effectivePresentShell,
+                  );
+                  const padX = 48;
+                  const padTop = 64;
+                  const padBottom = orderedPresentFrames.length > 1 ? 64 : 24;
+                  const availW = Math.max(160, presentStageSize.width - padX);
+                  const availH = Math.max(160, presentStageSize.height - padTop - padBottom);
+                  const presentScale =
+                    presentStageSize.width > 0 && presentStageSize.height > 0
+                      ? Math.min(availW / shellOuter.width, availH / shellOuter.height)
+                      : 1;
+                  const presentPinScale = Math.max(
+                    0.8,
+                    Math.min(1.6, 1 / Math.max(0.35, presentScale)),
+                  );
+                  const presentRect = { x: 0, y: 0, w: presentFrameW, h: presentFrameH };
+                  const presentSelectedSelectors = selectedElements
+                    .filter((el) => el.frameId === presentTargetId)
+                    .map((el) => el.selector);
+                  const hasExpandedPresentComment =
+                    Object.values(expandedCommentById).includes(presentTargetId);
+                  const isPresentFrozen =
+                    ((presentTool === "inspect" || presentTool === "comment") &&
+                      presentFrameHovered) ||
+                    presentSelectedSelectors.length > 0 ||
+                    inlineDraft?.frameId === presentTargetId ||
+                    hasExpandedPresentComment;
+                  const presentCommentAnchors = activeComments
+                    .filter(
+                      (
+                        c,
+                      ): c is typeof c & {
+                        anchor: Extract<CommentAnchor, { kind: "element" }>;
+                      } =>
+                        c.anchor.kind === "element" &&
+                        Boolean(c.anchor.selector) &&
+                        (c.anchor.frameId === presentTargetId || !c.anchor.frameId),
+                    )
+                    .map((c) => ({ id: c.id, selector: c.anchor.selector }));
+                  const presentLiveRects = commentAnchorRectsByFrame[presentTargetId] ?? {};
+
+                  return (
+                    <div
+                      className="relative shrink-0"
+                      style={{
+                        width: shellOuter.width * presentScale,
+                        height: shellOuter.height * presentScale,
+                      }}
+                    >
                       <div
-                        className="relative shrink-0"
                         style={{
-                          width: shellOuter.width * presentScale,
-                          height: shellOuter.height * presentScale,
+                          width: shellOuter.width,
+                          height: shellOuter.height,
+                          transform: `scale(${presentScale})`,
+                          transformOrigin: "top left",
                         }}
                       >
-                        <div
-                          style={{
-                            width: shellOuter.width,
-                            height: shellOuter.height,
-                            transform: `scale(${presentScale})`,
-                            transformOrigin: "top left",
-                          }}
+                        <DeviceViewportFrame
+                          preset={DEFAULT_DEVICE_PRESET}
+                          shellOverride={effectivePresentShell}
+                          width={presentFrameW}
+                          height={presentFrameH}
+                          rotated={false}
+                          showFrame={effectivePresentShell !== "none"}
+                          urlLabel={presentFrame?.title ?? presentTargetId}
                         >
-                          <DeviceViewportFrame
-                            preset={DEFAULT_DEVICE_PRESET}
-                            shellOverride={effectivePresentShell}
-                            width={presentFrameW}
-                            height={presentFrameH}
-                            rotated={false}
-                            showFrame={effectivePresentShell !== "none"}
-                            urlLabel={presentFrame?.title ?? presentTargetId}
+                          <section
+                            aria-label={presentFrame?.title ?? t("canvas.livePrototype")}
+                            className="relative h-full w-full"
+                            onMouseEnter={() => setPresentFrameHovered(true)}
+                            onMouseLeave={() => setPresentFrameHovered(false)}
                           >
-                            <section
-                              aria-label={presentFrame?.title ?? t("canvas.livePrototype")}
-                              className="relative h-full w-full"
-                              onMouseEnter={() => setPresentFrameHovered(true)}
-                              onMouseLeave={() => setPresentFrameHovered(false)}
-                            >
-                              <SandboxRenderer
-                                key={presentFrameRenderKey}
-                                ref={presentFrameRef}
-                                serverUrl={activeServer.url}
-                                {...(presentBuiltinBoardSrc
-                                  ? { src: presentBuiltinBoardSrc }
-                                  : {
-                                      target: presentRenderTarget ?? undefined,
-                                      source: frameSourceById.get(presentTargetId),
-                                    })}
-                                appId={
-                                  presentBuiltinBoardSrc
-                                    ? undefined
-                                    : resolveEffectiveAppId(presentFrame)
+                            <SandboxRenderer
+                              key={presentFrameRenderKey}
+                              ref={presentFrameRef}
+                              serverUrl={activeServer.url}
+                              {...(presentBuiltinBoardSrc
+                                ? { src: presentBuiltinBoardSrc }
+                                : {
+                                    target: presentRenderTarget ?? undefined,
+                                    source: frameSourceById.get(presentTargetId),
+                                  })}
+                              appId={
+                                presentBuiltinBoardSrc
+                                  ? undefined
+                                  : resolveEffectiveAppId(presentFrame)
+                              }
+                              mode="present"
+                              title={
+                                presentFrame
+                                  ? `${presentFrame.title} (${t("canvas.present")})`
+                                  : t("canvas.livePrototype")
+                              }
+                              selectionMode={presentTool === "inspect"}
+                              interactionMode={
+                                presentTool === "inspect"
+                                  ? "inspect"
+                                  : presentTool === "comment"
+                                    ? "comment"
+                                    : "off"
+                              }
+                              selectedSelectors={presentSelectedSelectors}
+                              commentSelectedSelector={
+                                inlineDraft?.frameId === presentTargetId &&
+                                inlineDraft.anchor.kind === "element"
+                                  ? inlineDraft.anchor.selector
+                                  : null
+                              }
+                              frozen={isPresentFrozen}
+                              commentAnchors={presentCommentAnchors}
+                              interactive
+                              onReady={() => setPresentFrameReadyKey(presentFrameRenderKey)}
+                              onSelectElement={(payload) => {
+                                if (presentTool !== "inspect") return;
+                                setSelectedFrameId(presentTargetId);
+                                setInlineDraft(null);
+                                const bounds = payload.bounds;
+                                const leftPercent = bounds
+                                  ? Math.max(
+                                      4,
+                                      Math.min(
+                                        96,
+                                        ((bounds.x + bounds.width / 2) /
+                                          Math.max(1, presentRect.w)) *
+                                          100,
+                                      ),
+                                    )
+                                  : 50;
+                                const topPercent = bounds
+                                  ? Math.max(
+                                      4,
+                                      Math.min(
+                                        96,
+                                        ((bounds.y + bounds.height) / Math.max(1, presentRect.h)) *
+                                          100,
+                                      ),
+                                    )
+                                  : 50;
+                                setInspectedActionAnchor({
+                                  frameId: presentTargetId,
+                                  frameRect: presentRect,
+                                  payload,
+                                  worldX:
+                                    presentRect.x +
+                                    (bounds ? bounds.x + bounds.width / 2 : presentRect.w * 0.5),
+                                  worldY:
+                                    presentRect.y +
+                                    (bounds ? bounds.y + bounds.height : presentRect.h * 0.5),
+                                  leftPercent,
+                                  topPercent,
+                                });
+                              }}
+                              onCommentElement={(payload) => {
+                                if (presentTool !== "comment") return;
+                                setSelectedFrameId(presentTargetId);
+                                void handleFrameCommentElement(
+                                  presentTargetId,
+                                  presentRect,
+                                  payload,
+                                );
+                              }}
+                              onCommentRegion={(payload) => {
+                                if (presentTool !== "comment") return;
+                                setSelectedFrameId(presentTargetId);
+                                void handleFrameCommentRegion(
+                                  presentTargetId,
+                                  presentRect,
+                                  payload,
+                                );
+                              }}
+                              onCommentAnchorRects={(rects) => {
+                                setCommentAnchorRectsByFrame((prev) => ({
+                                  ...prev,
+                                  [presentTargetId]: rects,
+                                }));
+                              }}
+                              onNavigate={({ to, props, replace }) =>
+                                navigatePresent(to, props, replace)
+                              }
+                              onNavigateBack={() =>
+                                setPresentNav((p) => ({ ...p, idx: Math.max(0, p.idx - 1) }))
+                              }
+                              onHostKey={(ev) => {
+                                if (ev.phase !== "down") return;
+                                const lower = ev.key.toLowerCase();
+                                if (ev.key === "Escape") {
+                                  handleEscapeKey();
+                                } else if (lower === "v" || ev.code === "KeyV") {
+                                  setPresentTool("interact");
+                                } else if (
+                                  lower === "i" ||
+                                  ev.code === "KeyI" ||
+                                  lower === "c" ||
+                                  ev.code === "KeyC"
+                                ) {
+                                  setPresentTool("inspect");
+                                } else if (ev.key === "ArrowRight" || ev.key === "PageDown") {
+                                  stepPresentFrame(1);
+                                } else if (ev.key === "ArrowLeft" || ev.key === "PageUp") {
+                                  stepPresentFrame(-1);
                                 }
-                                mode="present"
-                                title={
-                                  presentFrame
-                                    ? `${presentFrame.title} (${t("canvas.present")})`
-                                    : t("canvas.livePrototype")
-                                }
-                                selectionMode={presentTool === "inspect"}
-                                interactionMode={
-                                  presentTool === "inspect"
-                                    ? "inspect"
-                                    : presentTool === "comment"
-                                      ? "comment"
-                                      : "off"
-                                }
-                                selectedSelectors={presentSelectedSelectors}
-                                commentSelectedSelector={
-                                  inlineDraft?.frameId === presentTargetId &&
-                                  inlineDraft.anchor.kind === "element"
-                                    ? inlineDraft.anchor.selector
-                                    : null
-                                }
-                                frozen={isPresentFrozen}
-                                commentAnchors={presentCommentAnchors}
-                                interactive
-                                onReady={() => setPresentFrameReadyKey(presentFrameRenderKey)}
-                                onSelectElement={(payload) => {
-                                  if (presentTool !== "inspect") return;
-                                  setSelectedFrameId(presentTargetId);
-                                  setRightDrawer("inspect");
-                                  void resolveSelectedElement({
-                                    ...payload,
-                                    frameId: presentTargetId,
-                                  });
-                                }}
-                                onCommentElement={(payload) => {
-                                  if (presentTool !== "comment") return;
-                                  setSelectedFrameId(presentTargetId);
-                                  void handleFrameCommentElement(
-                                    presentTargetId,
-                                    presentRect,
-                                    payload,
-                                  );
-                                }}
-                                onCommentRegion={(payload) => {
-                                  if (presentTool !== "comment") return;
-                                  setSelectedFrameId(presentTargetId);
-                                  void handleFrameCommentRegion(
-                                    presentTargetId,
-                                    presentRect,
-                                    payload,
-                                  );
-                                }}
-                                onCommentAnchorRects={(rects) => {
-                                  setCommentAnchorRectsByFrame((prev) => ({
-                                    ...prev,
-                                    [presentTargetId]: rects,
-                                  }));
-                                }}
-                                onNavigate={({ to, props, replace }) =>
-                                  navigatePresent(to, props, replace)
-                                }
-                                onNavigateBack={() =>
-                                  setPresentNav((p) => ({ ...p, idx: Math.max(0, p.idx - 1) }))
-                                }
-                                onHostKey={(ev) => {
-                                  if (ev.phase !== "down") return;
-                                  const lower = ev.key.toLowerCase();
-                                  if (ev.key === "Escape") {
-                                    handleEscapeKey();
-                                  } else if (lower === "v" || ev.code === "KeyV") {
-                                    setPresentTool("interact");
-                                  } else if (lower === "i" || ev.code === "KeyI") {
-                                    setPresentTool("inspect");
-                                  } else if (lower === "c" || ev.code === "KeyC") {
-                                    setPresentTool("comment");
-                                  } else if (ev.key === "ArrowRight" || ev.key === "PageDown") {
-                                    stepPresentFrame(1);
-                                  } else if (ev.key === "ArrowLeft" || ev.key === "PageUp") {
-                                    stepPresentFrame(-1);
-                                  }
-                                }}
-                                onRequestAgentFix={(payload) =>
-                                  handleRequestAgentFix({ ...payload, frameId: presentTargetId })
-                                }
-                                onTourStepError={(payload) => {
-                                  setTourError(payload.message);
-                                  setTourAutoPlay(false);
-                                }}
-                                className="h-full w-full border-0"
-                              />
-                              <ColdStartCover
-                                previewDataUrl={workspacePreviewDataUrl}
-                                ready={presentFrameReady}
-                              />
+                              }}
+                              onRequestAgentFix={(payload) =>
+                                handleRequestAgentFix({ ...payload, frameId: presentTargetId })
+                              }
+                              onTourStepError={(payload) => {
+                                setTourError(payload.message);
+                                setTourAutoPlay(false);
+                              }}
+                              className="h-full w-full border-0"
+                            />
+                            <FrameLoadingOverlay ready={presentFrameReady} />
 
-                              {/* Fullscreen Comment Pins & Region Boxes */}
-                              <div className="pointer-events-none absolute inset-0 z-25 overflow-visible">
-                                {(() => {
-                                  let dockIdx = 0;
-                                  return activeComments.map((c, idx) => {
-                                    const pinNum = idx + 1;
-                                    const isFocused = activeCommentId === c.id;
-                                    if (
-                                      c.anchor.kind === "point" &&
-                                      "frameId" in c.anchor &&
-                                      c.anchor.frameId === presentTargetId
-                                    ) {
-                                      const px = (c.anchor.xPercent / 100) * presentFrameW;
-                                      const py = (c.anchor.yPercent / 100) * presentFrameH;
-                                      return (
-                                        <CanvasCommentPin
-                                          key={c.id}
-                                          comment={c}
-                                          badgeNumber={pinNum}
-                                          x={px}
-                                          y={py}
-                                          isDocked={false}
-                                          isActive={isFocused}
-                                          pinScale={presentPinScale}
-                                          onSelect={(cid) => setActiveCommentId(cid)}
-                                          onExpandChange={(cid, expanded) =>
-                                            handleCommentExpandChange(
-                                              presentTargetId,
-                                              cid,
-                                              expanded,
-                                            )
-                                          }
-                                          onReply={(cid, body) => {
-                                            void replyComment(cid, { body });
-                                          }}
-                                          onRunEdit={(prompt, commentId) => {
-                                            setSidebarOpen(true);
-                                            void dispatchAgentAction(
-                                              { type: "review-comments", commentIds: [commentId] },
-                                              { text: prompt },
-                                            );
-                                          }}
-                                          onToggleStatus={toggleCommentStatus}
-                                          onDelete={deleteComment}
-                                        />
-                                      );
-                                    }
-                                    if (
-                                      c.anchor.kind === "region" &&
-                                      "frameId" in c.anchor &&
-                                      c.anchor.frameId === presentTargetId
-                                    ) {
-                                      return (
-                                        <div
-                                          key={c.id}
-                                          data-comment-region={c.id}
-                                          style={{
-                                            left: `${c.anchor.xPercent}%`,
-                                            top: `${c.anchor.yPercent}%`,
-                                            width: `${c.anchor.widthPercent}%`,
-                                            height: `${c.anchor.heightPercent}%`,
+                            {/* Fullscreen Comment Pins & Region Boxes */}
+                            <div className="pointer-events-none absolute inset-0 z-25 overflow-visible">
+                              {(() => {
+                                let dockIdx = 0;
+                                return activeComments.map((c, idx) => {
+                                  const pinNum = idx + 1;
+                                  const isFocused = activeCommentId === c.id;
+                                  if (
+                                    c.anchor.kind === "point" &&
+                                    "frameId" in c.anchor &&
+                                    c.anchor.frameId === presentTargetId
+                                  ) {
+                                    const px = (c.anchor.xPercent / 100) * presentFrameW;
+                                    const py = (c.anchor.yPercent / 100) * presentFrameH;
+                                    return (
+                                      <CanvasCommentPin
+                                        key={c.id}
+                                        comment={c}
+                                        badgeNumber={pinNum}
+                                        x={px}
+                                        y={py}
+                                        isDocked={false}
+                                        isActive={isFocused}
+                                        pinScale={presentPinScale}
+                                        onSelect={(cid) => setActiveCommentId(cid)}
+                                        onExpandChange={(cid, expanded) =>
+                                          handleCommentExpandChange(presentTargetId, cid, expanded)
+                                        }
+                                        onReply={(cid, body, attachments) => {
+                                          void replyComment(cid, {
+                                            body,
+                                            attachments: attachments?.length
+                                              ? attachments
+                                              : undefined,
+                                          });
+                                        }}
+                                        onRunEdit={(prompt, commentId) => {
+                                          setSidebarOpen(true);
+                                          void dispatchAgentAction(
+                                            { type: "review-comments", commentIds: [commentId] },
+                                            { text: prompt },
+                                          );
+                                        }}
+                                        onToggleStatus={toggleCommentStatus}
+                                        onDelete={deleteComment}
+                                      />
+                                    );
+                                  }
+                                  if (
+                                    c.anchor.kind === "region" &&
+                                    "frameId" in c.anchor &&
+                                    c.anchor.frameId === presentTargetId
+                                  ) {
+                                    return (
+                                      <div
+                                        key={c.id}
+                                        data-comment-region={c.id}
+                                        style={{
+                                          left: `${c.anchor.xPercent}%`,
+                                          top: `${c.anchor.yPercent}%`,
+                                          width: `${c.anchor.widthPercent}%`,
+                                          height: `${c.anchor.heightPercent}%`,
+                                        }}
+                                        className={cn(
+                                          "pointer-events-none absolute rounded border-2 border-dashed",
+                                          commentRegionColorClass(c.status),
+                                          isFocused && "ring-2 ring-foreground/60",
+                                        )}
+                                      >
+                                        <button
+                                          type="button"
+                                          data-comment-pin={c.id}
+                                          onPointerDown={(e) => e.stopPropagation()}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setRightDrawer("comments");
+                                            setActiveCommentId(c.id);
                                           }}
                                           className={cn(
-                                            "pointer-events-none absolute rounded border-2 border-dashed",
-                                            commentRegionColorClass(c.status),
-                                            isFocused && "ring-2 ring-foreground/60",
+                                            "pointer-events-auto absolute -top-3 -left-3 flex size-6 items-center justify-center rounded-full border-2 border-white text-[11px] font-semibold shadow-md",
+                                            commentPinColorClass(c.status),
                                           )}
                                         >
-                                          <button
-                                            type="button"
-                                            data-comment-pin={c.id}
-                                            onPointerDown={(e) => e.stopPropagation()}
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              setRightDrawer("comments");
-                                              setActiveCommentId(c.id);
-                                            }}
-                                            className={cn(
-                                              "pointer-events-auto absolute -top-3 -left-3 flex size-6 items-center justify-center rounded-full border-2 border-white text-[11px] font-semibold shadow-md",
-                                              commentPinColorClass(c.status),
-                                            )}
-                                          >
-                                            {pinNum}
-                                          </button>
-                                        </div>
+                                          {pinNum}
+                                        </button>
+                                      </div>
+                                    );
+                                  }
+                                  if (
+                                    c.anchor.kind === "element" &&
+                                    (c.anchor.frameId === presentTargetId || !c.anchor.frameId)
+                                  ) {
+                                    const live = presentLiveRects[c.id];
+                                    let pinX: number;
+                                    let pinY: number;
+                                    let isDocked = false;
+                                    if (live && (!live.visible || !live.inViewport || !live.rect)) {
+                                      isDocked = true;
+                                      pinX = Math.max(24, presentFrameW - 22);
+                                      pinY = 24 + dockIdx * 34;
+                                      dockIdx += 1;
+                                    } else if (live?.rect) {
+                                      pinX = Math.max(
+                                        12,
+                                        Math.min(presentFrameW - 16, live.rect.x + live.rect.width),
                                       );
-                                    }
-                                    if (
-                                      c.anchor.kind === "element" &&
-                                      (c.anchor.frameId === presentTargetId || !c.anchor.frameId)
-                                    ) {
-                                      const live = presentLiveRects[c.id];
-                                      let pinX: number;
-                                      let pinY: number;
-                                      let isDocked = false;
-                                      if (
-                                        live &&
-                                        (!live.visible || !live.inViewport || !live.rect)
-                                      ) {
-                                        isDocked = true;
-                                        pinX = Math.max(24, presentFrameW - 22);
-                                        pinY = 24 + dockIdx * 34;
-                                        dockIdx += 1;
-                                      } else if (live?.rect) {
-                                        pinX = Math.max(
-                                          12,
-                                          Math.min(
-                                            presentFrameW - 16,
-                                            live.rect.x + live.rect.width,
-                                          ),
-                                        );
-                                        pinY = Math.max(
-                                          12,
-                                          Math.min(presentFrameH - 16, live.rect.y),
-                                        );
-                                      } else if (c.anchor.bounds) {
-                                        pinX = Math.max(
-                                          12,
-                                          Math.min(
-                                            presentFrameW - 16,
-                                            c.anchor.bounds.x + c.anchor.bounds.width,
-                                          ),
-                                        );
-                                        pinY = Math.max(
-                                          12,
-                                          Math.min(presentFrameH - 16, c.anchor.bounds.y),
-                                        );
-                                      } else {
-                                        isDocked = true;
-                                        pinX = Math.max(24, presentFrameW - 22);
-                                        pinY = 24 + dockIdx * 34;
-                                        dockIdx += 1;
-                                      }
-                                      return (
-                                        <CanvasCommentPin
-                                          key={c.id}
-                                          comment={c}
-                                          badgeNumber={pinNum}
-                                          x={pinX}
-                                          y={pinY}
-                                          isDocked={isDocked}
-                                          isActive={isFocused}
-                                          pinScale={presentPinScale}
-                                          onSelect={(cid) => setActiveCommentId(cid)}
-                                          onExpandChange={(cid, expanded) =>
-                                            handleCommentExpandChange(
-                                              presentTargetId,
-                                              cid,
-                                              expanded,
-                                            )
-                                          }
-                                          onReply={(cid, body) => {
-                                            void replyComment(cid, { body });
-                                          }}
-                                          onRunEdit={(prompt, commentId) => {
-                                            setSidebarOpen(true);
-                                            void dispatchAgentAction(
-                                              { type: "review-comments", commentIds: [commentId] },
-                                              { text: prompt },
-                                            );
-                                          }}
-                                          onToggleStatus={toggleCommentStatus}
-                                          onDelete={deleteComment}
-                                        />
+                                      pinY = Math.max(
+                                        12,
+                                        Math.min(presentFrameH - 16, live.rect.y),
                                       );
+                                    } else if (c.anchor.bounds) {
+                                      pinX = Math.max(
+                                        12,
+                                        Math.min(
+                                          presentFrameW - 16,
+                                          c.anchor.bounds.x + c.anchor.bounds.width,
+                                        ),
+                                      );
+                                      pinY = Math.max(
+                                        12,
+                                        Math.min(presentFrameH - 16, c.anchor.bounds.y),
+                                      );
+                                    } else {
+                                      isDocked = true;
+                                      pinX = Math.max(24, presentFrameW - 22);
+                                      pinY = 24 + dockIdx * 34;
+                                      dockIdx += 1;
                                     }
-                                    return null;
-                                  });
-                                })()}
-                              </div>
+                                    return (
+                                      <CanvasCommentPin
+                                        key={c.id}
+                                        comment={c}
+                                        badgeNumber={pinNum}
+                                        x={pinX}
+                                        y={pinY}
+                                        isDocked={isDocked}
+                                        isActive={isFocused}
+                                        pinScale={presentPinScale}
+                                        onSelect={(cid) => setActiveCommentId(cid)}
+                                        onExpandChange={(cid, expanded) =>
+                                          handleCommentExpandChange(presentTargetId, cid, expanded)
+                                        }
+                                        onReply={(cid, body, attachments) => {
+                                          void replyComment(cid, {
+                                            body,
+                                            attachments: attachments?.length
+                                              ? attachments
+                                              : undefined,
+                                          });
+                                        }}
+                                        onRunEdit={(prompt, commentId) => {
+                                          setSidebarOpen(true);
+                                          void dispatchAgentAction(
+                                            { type: "review-comments", commentIds: [commentId] },
+                                            { text: prompt },
+                                          );
+                                        }}
+                                        onToggleStatus={toggleCommentStatus}
+                                        onDelete={deleteComment}
+                                      />
+                                    );
+                                  }
+                                  return null;
+                                });
+                              })()}
+                            </div>
 
-                              {/* Fullscreen Inline Comment Popover */}
-                              {inlineDraft &&
-                                inlineDraft.frameId === presentTargetId &&
-                                renderInlinePopover(inlineDraft, {
-                                  left: `${Math.min(72, Math.max(4, inlineDraft.leftPercent ?? 40))}%`,
-                                  top: `${Math.min(70, Math.max(8, inlineDraft.topPercent ?? 20))}%`,
-                                })}
-                            </section>
-                          </DeviceViewportFrame>
-                        </div>
+                            {/* Fullscreen Floating Action Bar Below Inspected Element */}
+                            {inspectedActionAnchor &&
+                              inspectedActionAnchor.frameId === presentTargetId && (
+                                <div
+                                  data-canvas-chrome
+                                  data-inspect-action-bar
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  style={{
+                                    left: `${Math.min(82, Math.max(18, inspectedActionAnchor.leftPercent))}%`,
+                                    top: `${Math.min(86, Math.max(8, inspectedActionAnchor.topPercent + 1.5))}%`,
+                                  }}
+                                  className="studio-pill absolute z-40 flex -translate-x-1/2 items-center gap-1 rounded-xl px-1.5 py-1"
+                                >
+                                  <span className="max-w-28 truncate px-1.5 font-mono text-[11px] text-muted-foreground">
+                                    {inspectedActionAnchor.payload.componentName ||
+                                      inspectedActionAnchor.payload.tagName ||
+                                      "元素"}
+                                  </span>
+                                  <span className="h-3.5 w-px bg-border" />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const anchor = inspectedActionAnchor;
+                                      setInspectedActionAnchor(null);
+                                      setRightDrawer("inspect");
+                                      void resolveSelectedElement({
+                                        ...anchor.payload,
+                                        frameId: anchor.frameId,
+                                        append: true,
+                                      });
+                                    }}
+                                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-foreground px-2.5 text-xs font-medium text-background transition-opacity hover:opacity-90"
+                                  >
+                                    <CrosshairIcon className="size-3" />
+                                    <span>添加到会话</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const anchor = inspectedActionAnchor;
+                                      setInspectedActionAnchor(null);
+                                      void handleFrameCommentElement(
+                                        anchor.frameId,
+                                        anchor.frameRect,
+                                        anchor.payload,
+                                      );
+                                    }}
+                                    className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                                  >
+                                    <MessageCirclePlusIcon className="size-3.5 text-muted-foreground" />
+                                    <span>评论</span>
+                                  </button>
+                                </div>
+                              )}
+
+                            {/* Fullscreen Inline Comment Popover */}
+                            {inlineDraft &&
+                              inlineDraft.frameId === presentTargetId &&
+                              renderInlinePopover(inlineDraft, {
+                                left: `${Math.min(72, Math.max(4, inlineDraft.leftPercent ?? 40))}%`,
+                                top: `${Math.min(70, Math.max(8, inlineDraft.topPercent ?? 20))}%`,
+                              })}
+                          </section>
+                        </DeviceViewportFrame>
                       </div>
-                    );
-                  })()}
+                    </div>
+                  );
+                })()}
 
-                  {orderedPresentFrames.length > 1 && !activeTourFlow && (
-                    <div className="pointer-events-auto absolute bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border/70 bg-card/92 px-2 py-1 text-xs shadow-lg backdrop-blur-md">
+                {orderedPresentFrames.length > 1 && !activeTourFlow && (
+                  <div className="pointer-events-auto absolute bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border/70 bg-card/92 px-2 py-1 text-xs shadow-lg backdrop-blur-md">
+                    <button
+                      type="button"
+                      disabled={currentSlideIndex <= 0}
+                      onClick={() => stepPresentFrame(-1)}
+                      title={t("canvas.presentPrevSlide")}
+                      aria-label={t("canvas.presentPrevSlide")}
+                      className="flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+                    >
+                      <ArrowLeftIcon className="size-3.5" />
+                    </button>
+                    <span className="min-w-[44px] text-center font-mono text-[11px] tabular-nums text-muted-foreground">
+                      {currentSlideIndex + 1} / {orderedPresentFrames.length}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={
+                        currentSlideIndex < 0 ||
+                        currentSlideIndex >= orderedPresentFrames.length - 1
+                      }
+                      onClick={() => stepPresentFrame(1)}
+                      title={t("canvas.presentNextSlide")}
+                      aria-label={t("canvas.presentNextSlide")}
+                      className="flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+                    >
+                      <ArrowRightIcon className="size-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {activeTourFlow && activeTourStep && (
+                  <div className="pointer-events-none absolute inset-x-0 bottom-5 z-40 flex flex-col items-center gap-2 px-6">
+                    <div
+                      data-tour-narrate
+                      className="pointer-events-auto max-w-xl rounded-xl border border-border/60 bg-card/95 px-4 py-2 text-xs leading-relaxed text-foreground shadow-lg backdrop-blur-md"
+                    >
+                      {activeTourNarrate || activeTourFlow.title}
+                    </div>
+                    <div
+                      data-tour-controls
+                      className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-border/70 bg-card/95 px-2 py-1.5 text-xs shadow-xl backdrop-blur-md"
+                    >
+                      <span className="max-w-40 truncate px-1.5 text-[11px] font-medium text-muted-foreground">
+                        {activeTourFlow.title}
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                        {tourStepIndex + 1}/{activeTourFlow.steps.length}
+                      </span>
                       <button
                         type="button"
-                        disabled={currentSlideIndex <= 0}
-                        onClick={() => stepPresentFrame(-1)}
+                        data-tour-prev
+                        disabled={tourStepIndex <= 0}
+                        onClick={() => stepTour(-1)}
                         title={t("canvas.presentPrevSlide")}
                         aria-label={t("canvas.presentPrevSlide")}
                         className="flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
                       >
                         <ArrowLeftIcon className="size-3.5" />
                       </button>
-                      <span className="min-w-[44px] text-center font-mono text-[11px] tabular-nums text-muted-foreground">
-                        {currentSlideIndex + 1} / {orderedPresentFrames.length}
-                      </span>
                       <button
                         type="button"
-                        disabled={
-                          currentSlideIndex < 0 ||
-                          currentSlideIndex >= orderedPresentFrames.length - 1
-                        }
-                        onClick={() => stepPresentFrame(1)}
+                        data-tour-play-toggle
+                        aria-pressed={tourAutoPlay}
+                        onClick={() => {
+                          if (tourError) {
+                            setTourError(null);
+                            tourExecutedKeyRef.current = "";
+                          }
+                          if (!tourAutoPlay && tourStepIndex >= activeTourFlow.steps.length - 1) {
+                            setTourStepIndex(0);
+                          }
+                          setTourAutoPlay((prev) => !prev);
+                        }}
+                        title={tourAutoPlay ? "暂停自动播放" : "自动播放"}
+                        aria-label={tourAutoPlay ? "暂停自动播放" : "自动播放"}
+                        className="flex size-7 items-center justify-center rounded-full bg-foreground text-background transition-colors hover:bg-foreground/85"
+                      >
+                        {tourAutoPlay ? (
+                          <PauseIcon className="size-3.5" />
+                        ) : (
+                          <PlayIcon className="size-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        data-tour-next
+                        disabled={tourStepIndex >= activeTourFlow.steps.length - 1}
+                        onClick={() => stepTour(1)}
                         title={t("canvas.presentNextSlide")}
                         aria-label={t("canvas.presentNextSlide")}
                         className="flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
                       >
                         <ArrowRightIcon className="size-3.5" />
                       </button>
-                    </div>
-                  )}
-
-                  {activeTourFlow && activeTourStep && (
-                    <div className="pointer-events-none absolute inset-x-0 bottom-5 z-40 flex flex-col items-center gap-2 px-6">
-                      <div
-                        data-tour-narrate
-                        className="pointer-events-auto max-w-xl rounded-xl border border-border/60 bg-card/95 px-4 py-2 text-xs leading-relaxed text-foreground shadow-lg backdrop-blur-md"
+                      <span className="h-4 w-px bg-border" />
+                      <button
+                        type="button"
+                        data-tour-close
+                        onClick={stopTour}
+                        title={t("canvas.stopWalkthrough")}
+                        aria-label={t("canvas.stopWalkthrough")}
+                        className="flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                       >
-                        {activeTourNarrate || activeTourFlow.title}
-                      </div>
-                      <div
-                        data-tour-controls
-                        className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-border/70 bg-card/95 px-2 py-1.5 text-xs shadow-xl backdrop-blur-md"
-                      >
-                        <span className="max-w-40 truncate px-1.5 text-[11px] font-medium text-muted-foreground">
-                          {activeTourFlow.title}
-                        </span>
-                        <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                          {tourStepIndex + 1}/{activeTourFlow.steps.length}
-                        </span>
-                        <button
-                          type="button"
-                          data-tour-prev
-                          disabled={tourStepIndex <= 0}
-                          onClick={() => stepTour(-1)}
-                          title={t("canvas.presentPrevSlide")}
-                          aria-label={t("canvas.presentPrevSlide")}
-                          className="flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
-                        >
-                          <ArrowLeftIcon className="size-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          data-tour-play-toggle
-                          aria-pressed={tourAutoPlay}
-                          onClick={() => {
-                            if (tourError) {
-                              setTourError(null);
-                              tourExecutedKeyRef.current = "";
-                            }
-                            if (!tourAutoPlay && tourStepIndex >= activeTourFlow.steps.length - 1) {
-                              setTourStepIndex(0);
-                            }
-                            setTourAutoPlay((prev) => !prev);
-                          }}
-                          title={tourAutoPlay ? "暂停自动播放" : "自动播放"}
-                          aria-label={tourAutoPlay ? "暂停自动播放" : "自动播放"}
-                          className="flex size-7 items-center justify-center rounded-full bg-foreground text-background transition-colors hover:bg-foreground/85"
-                        >
-                          {tourAutoPlay ? (
-                            <PauseIcon className="size-3.5" />
-                          ) : (
-                            <PlayIcon className="size-3.5" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          data-tour-next
-                          disabled={tourStepIndex >= activeTourFlow.steps.length - 1}
-                          onClick={() => stepTour(1)}
-                          title={t("canvas.presentNextSlide")}
-                          aria-label={t("canvas.presentNextSlide")}
-                          className="flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
-                        >
-                          <ArrowRightIcon className="size-3.5" />
-                        </button>
-                        <span className="h-4 w-px bg-border" />
-                        <button
-                          type="button"
-                          data-tour-close
-                          onClick={stopTour}
-                          title={t("canvas.stopWalkthrough")}
-                          aria-label={t("canvas.stopWalkthrough")}
-                          className="flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                        >
-                          <XIcon className="size-3.5" />
-                        </button>
-                      </div>
-                      {tourError && (
-                        <div
-                          data-tour-error
-                          className="pointer-events-auto max-w-xl rounded-lg bg-destructive px-3 py-1.5 text-[11px] text-destructive-foreground shadow-lg"
-                        >
-                          {tourError}
-                        </div>
-                      )}
+                        <XIcon className="size-3.5" />
+                      </button>
                     </div>
-                  )}
-                </div>
-              ) : null}
-            </div>
-          </section>
-        )}
+                    {tourError && (
+                      <div
+                        data-tour-error
+                        className="pointer-events-auto max-w-xl rounded-lg bg-destructive px-3 py-1.5 text-[11px] text-destructive-foreground shadow-lg"
+                      >
+                        {tourError}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </div>
+        </section>
+      )}
 
       {rightDrawerNode}
     </div>

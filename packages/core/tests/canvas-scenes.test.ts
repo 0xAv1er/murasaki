@@ -198,5 +198,17 @@ describe("CanvasService and Native ESM RenderTarget Runtime (ADR-0005)", () => {
     );
     expect(dsModuleRes.status).toBe(200);
     expect(await dsModuleRes.text()).toContain("Button");
+
+    // Legacy `dsSource=` query parameter alias and `theme=dark` stage parameter both take effect
+    const dsLegacyParamRes = await fetch(
+      `${server.url}/__murasaki/render?file=collections/components/button/preview.tsx&mode=component&dsSource=local:acme-ds&theme=dark`,
+    );
+    expect(dsLegacyParamRes.status).toBe(200);
+    const dsLegacyHtml = await dsLegacyParamRes.text();
+    expect(dsLegacyHtml).toContain(
+      "/__murasaki/module/design-systems/acme-ds/collections/components/button/preview.tsx",
+    );
+    expect(dsLegacyHtml).toContain('class="dark" data-theme="dark"');
+    expect(dsLegacyHtml).toContain('"theme":"dark"');
   }, 30_000);
 });

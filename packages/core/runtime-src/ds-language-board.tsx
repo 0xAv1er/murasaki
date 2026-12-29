@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 
-export type DsLanguageSection = "overview" | "colors" | "typography" | "spacing" | "motion";
+export type DsLanguageSection = "colors" | "typography" | "spacing" | "motion";
 export type DsLanguageLocale = "zh-CN" | "en";
 
 export interface DsFlatTokenItem {
@@ -141,7 +141,6 @@ export interface DsLanguageBoardProps {
 }
 
 const SECTION_ORDER: DsLanguageSection[] = [
-  "overview",
   "colors",
   "typography",
   "spacing",
@@ -314,6 +313,11 @@ const DICTIONARY: Record<DsLanguageLocale, BoardDict> = {
 };
 
 const BOARD_CSS = `
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--semantic-bg-canvas, #f8fafc);
+}
 .dslb-root {
   --dslb-bg: var(--semantic-bg-canvas, #f8fafc);
   --dslb-surface: var(--semantic-bg-surface, #ffffff);
@@ -738,27 +742,10 @@ function SpecRow({
   );
 }
 
-function navigateToSection(
-  dsId: string,
-  section: DsLanguageSection,
-  locale: DsLanguageLocale,
-): void {
-  try {
-    const params = new URLSearchParams(window.location.search);
-    params.set("builtin", "ds-language");
-    params.set("dsId", dsId);
-    params.set("section", section);
-    params.set("locale", locale);
-    window.location.assign(`${window.location.pathname}?${params.toString()}`);
-  } catch {
-    // Ignore navigation errors in restricted environments
-  }
-}
-
 export function DsLanguageBoard(props: DsLanguageBoardProps) {
   const locale: DsLanguageLocale = props.locale === "en" ? "en" : "zh-CN";
   const section: DsLanguageSection =
-    props.section && SECTION_ORDER.includes(props.section) ? props.section : "overview";
+    props.section && SECTION_ORDER.includes(props.section) ? props.section : "colors";
   const dict = DICTIONARY[locale];
   const t = (key: string): string => dict[key] ?? DICTIONARY.en[key] ?? key;
   const [snapshot, setSnapshot] = useState<SnapshotLike | null>(props.snapshot ?? null);
@@ -884,63 +871,17 @@ export function DsLanguageBoard(props: DsLanguageBoardProps) {
   const manifest = snapshot.manifest;
   const dsName = manifest?.name || props.dsId;
   const sectionTitle: Record<DsLanguageSection, string> = {
-    overview: t("designSystemGroup"),
     colors: t("navColors"),
     typography: t("navTypography"),
     spacing: t("navSpacingShape"),
     motion: t("navMotionInteraction"),
   };
   const sectionDescription: Record<DsLanguageSection, string> = {
-    overview: manifest?.description || t("tokensIntro"),
     colors: t("tokensIntro"),
     typography: t("tokensIntro"),
     spacing: perceptual?.densityTiers?.regular || t("tokensIntro"),
     motion: perceptual?.motionFeel || t("motionPatternsHint"),
   };
-
-  const overviewPaletteDots = (() => {
-    const picked = [...semanticColors, ...primitiveColors]
-      .map((token) => token.resolvedValue)
-      .filter((value) => /^#|^rgb|^hsl|^oklch/i.test(value));
-    const unique = Array.from(new Set(picked)).slice(0, 6);
-    return unique.length >= 4
-      ? unique
-      : ["#0190fe", "#5fc88a", "#e8b000", "#f28a2e", "#f04438", "#a651f0"];
-  })();
-
-  const pager = (() => {
-    const index = SECTION_ORDER.indexOf(section);
-    const previous = index > 0 ? SECTION_ORDER[index - 1] : undefined;
-    const next =
-      index >= 0 && index < SECTION_ORDER.length - 1 ? SECTION_ORDER[index + 1] : undefined;
-    if (!previous && !next) return null;
-    return (
-      <div className="dslb-pager">
-        {previous ? (
-          <button
-            type="button"
-            className="dslb-pager-btn"
-            onClick={() => navigateToSection(props.dsId, previous, locale)}
-          >
-            {svgIcon(ARROW_LEFT_PATH, 14)}
-            <span>{sectionTitle[previous]}</span>
-          </button>
-        ) : (
-          <span />
-        )}
-        {next ? (
-          <button
-            type="button"
-            className="dslb-pager-btn"
-            onClick={() => navigateToSection(props.dsId, next, locale)}
-          >
-            <span>{sectionTitle[next]}</span>
-            {svgIcon(ARROW_RIGHT_PATH, 14)}
-          </button>
-        ) : null}
-      </div>
-    );
-  })();
 
   const renderColorGroup = (title: string, list: DsFlatTokenItem[]): ReactNode => {
     if (list.length === 0) return null;
@@ -974,160 +915,6 @@ export function DsLanguageBoard(props: DsLanguageBoardProps) {
   };
 
   const renderSectionBody = (): ReactNode => {
-    if (section === "overview") {
-      const cards: Array<{
-        id: DsLanguageSection;
-        title: string;
-        count: number;
-        art: ReactNode;
-      }> = [
-        {
-          id: "colors",
-          title: t("navColors"),
-          count: colorTokens.length,
-          art: (
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              {overviewPaletteDots.map((hex) => (
-                <span key={hex} className="dslb-palette-dot" style={{ backgroundColor: hex }} />
-              ))}
-            </div>
-          ),
-        },
-        {
-          id: "typography",
-          title: t("navTypography"),
-          count: fontFamilyTokens.length + fontSizeTokens.length,
-          art: (
-            <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
-              <span style={{ fontSize: 26, fontWeight: 500, color: "var(--dslb-fg)" }}>Aa</span>
-              <span style={{ fontSize: 19, fontWeight: 400, color: "var(--dslb-muted)" }}>Aa</span>
-            </div>
-          ),
-        },
-        {
-          id: "spacing",
-          title: t("navSpacingShape"),
-          count: spacingTokens.length + radiusTokens.length + shadowTokens.length,
-          art: (
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              {[4, 8, 12, 18].map((width) => (
-                <span
-                  key={width}
-                  style={{
-                    width,
-                    height: 18,
-                    borderRadius: 2,
-                    background: "color-mix(in srgb, var(--dslb-fg) 10%, transparent)",
-                    boxShadow:
-                      "inset 0 0 0 1px color-mix(in srgb, var(--dslb-fg) 22%, transparent)",
-                  }}
-                />
-              ))}
-            </div>
-          ),
-        },
-        {
-          id: "motion",
-          title: t("navMotionInteraction"),
-          count: motionTokens.length || 5,
-          art: (
-            <svg width="40" height="40" viewBox="0 0 36 36" aria-hidden="true">
-              <path
-                d="M4 32 H32 M4 32 V4"
-                stroke="var(--dslb-border-strong)"
-                strokeWidth="1.5"
-                fill="none"
-              />
-              <path
-                d="M4 32 C 10 4, 15 4, 32 4"
-                stroke="var(--dslb-fg)"
-                strokeWidth="2"
-                strokeLinecap="round"
-                fill="none"
-              />
-            </svg>
-          ),
-        },
-      ];
-
-      const principles = snapshot.foundation?.principles ?? [];
-      const assets = snapshot.assets ?? [];
-      return (
-        <>
-          <div className="dslb-tray-grid">
-            {cards.map((card) => (
-              <button
-                key={card.id}
-                type="button"
-                className="dslb-tray-card"
-                data-ds-section-card={card.id}
-                onClick={() => navigateToSection(props.dsId, card.id, locale)}
-              >
-                <div className="dslb-tray-art">{card.art}</div>
-                <div className="dslb-tray-footer">
-                  <span>{card.title}</span>
-                  <span className="dslb-tray-count">{card.count}</span>
-                </div>
-              </button>
-            ))}
-          </div>
-
-          {principles.length > 0 ? (
-            <SpecSection title={t("navFoundation")}>
-              {principles.map((principle, index) => {
-                const title =
-                  typeof principle === "string"
-                    ? principle
-                    : principle.title || `Principle ${index + 1}`;
-                const statement = typeof principle === "string" ? undefined : principle.statement;
-                const specimen = typeof principle === "string" ? undefined : principle.specimen;
-                const principleKey =
-                  typeof principle === "object" && "id" in principle && principle.id
-                    ? principle.id
-                    : `${title}-${index}`;
-                return (
-                  <div className="dslb-principle-row" key={principleKey}>
-                    <div className="dslb-principle-title">
-                      <span>{title}</span>
-                      {specimen ? <span className="dslb-pill">Specimen</span> : null}
-                    </div>
-                    {statement ? <p className="dslb-principle-statement">{statement}</p> : null}
-                    {specimen ? (
-                      <SpecimenHost
-                        specimen={specimen}
-                        dsId={props.dsId}
-                        sourceKind={props.sourceKind}
-                        basePrefix={props.basePrefix}
-                        t={t}
-                      />
-                    ) : null}
-                  </div>
-                );
-              })}
-            </SpecSection>
-          ) : null}
-
-          {assets.length > 0 ? (
-            <section className="dslb-spec-section">
-              <h3 className="dslb-spec-section-title">{t("corePrimitives")}</h3>
-              <div className="dslb-spec-list">
-                <div className="dslb-component-list">
-                  {assets.slice(0, 12).map((asset, index) => (
-                    <div
-                      className="dslb-component-chip"
-                      key={`${asset.collectionId ?? "asset"}:${asset.id ?? index}`}
-                    >
-                      {asset.name || asset.id || "Asset"}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </section>
-          ) : null}
-        </>
-      );
-    }
-
     if (section === "colors") {
       return (
         <div className="dslb-spec-section" style={{ gap: 24 }}>
@@ -1652,7 +1439,6 @@ export function DsLanguageBoard(props: DsLanguageBoardProps) {
           <p className="dslb-subtitle">{sectionDescription[section]}</p>
         </header>
         {renderSectionBody()}
-        {pager}
       </div>
     </div>
   );

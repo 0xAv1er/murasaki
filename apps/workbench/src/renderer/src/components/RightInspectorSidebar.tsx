@@ -9,7 +9,6 @@ import {
   XIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { useWorkbenchStore } from "@/store/workbench-store";
 
@@ -143,7 +142,7 @@ export function RightInspectorSidebar({ onClose, embedded = false }: RightInspec
         </div>
       )}
 
-      <ScrollArea className="min-h-0 flex-1">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {!activeEl ? (
           <div className="flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
             <CrosshairIcon className="size-6 text-muted-foreground/60" />
@@ -311,7 +310,7 @@ export function RightInspectorSidebar({ onClose, embedded = false }: RightInspec
             )}
           </div>
         )}
-      </ScrollArea>
+      </div>
     </>
   );
 

@@ -29,6 +29,7 @@ async function waitFor<T>(fn: () => T | null | undefined, timeoutMs = 4000): Pro
 
 describe("WorkspaceWatcher classifyPath", () => {
   it("routes DTCG/tokens JSON and stylesheet files into the css bucket", () => {
+    expect(classifyWorkspacePath("design-systems/ink/tokens.dtcg.json")).toBe("css");
     expect(classifyWorkspacePath("design-systems/ink/tokens/tokens.dtcg.json")).toBe("css");
     expect(classifyWorkspacePath("tokens.json")).toBe("css");
     expect(classifyWorkspacePath("apps/main/src/styles/theme.css")).toBe("css");
@@ -160,7 +161,7 @@ describe("WorkspaceWatcher runtime integration (TC-15)", () => {
       description: "Watcher integration DS",
       createdAt: "2026-01-01T00:00:00.000Z",
     });
-    const tokensRel = "design-systems/ink/tokens/tokens.dtcg.json";
+    const tokensRel = "design-systems/ink/tokens.dtcg.json";
     const tokensPath = path.join(workspace.sandboxPath, tokensRel);
     await writeFile(
       tokensPath,
@@ -246,12 +247,12 @@ describe("WorkspaceWatcher runtime integration (TC-15)", () => {
 
     // 4. Local DesignSystem component edit -> code bucket and immediate DS module freshness.
     events.length = 0;
-    const dsComponentRel = "design-systems/ink/code/react/Button.tsx";
-    const dsModuleUrl = `${server.url}/__murasaki/ds/ink/code/react/Button.tsx`;
+    const dsComponentRel = "design-systems/ink/collections/components/button/index.tsx";
+    const dsModuleUrl = `${server.url}/__murasaki/ds/ink/collections/components/button/index.tsx`;
     const dsModuleBefore = await (await fetch(dsModuleUrl)).text();
     expect(dsModuleBefore).not.toContain("disk-ds-v2");
     await writeFile(
-      path.join(localDsDir, "code", "react", "Button.tsx"),
+      path.join(localDsDir, "collections", "components", "button", "index.tsx"),
       'export function Button() { return <button data-testid="disk-ds-v2">DS v2</button>; }\n',
       "utf8",
     );

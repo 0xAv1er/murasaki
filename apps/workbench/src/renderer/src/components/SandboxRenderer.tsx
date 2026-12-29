@@ -104,6 +104,8 @@ export interface SandboxRendererProps {
   source?: string;
   /** Optional App id (`workspace.json#apps[].id`) for strict per-app token isolation. */
   appId?: string;
+  /** Optional preview stage color scheme (`light` or `dark`), synced live via postMessage. */
+  theme?: "light" | "dark";
   mode?: RenderMode;
   title: string;
   label?: string;
@@ -178,6 +180,7 @@ export const SandboxRenderer = forwardRef<SandboxRendererHandle, SandboxRenderer
       src: rawSrc,
       source,
       appId,
+      theme,
       mode = "canvas",
       title,
       label,
@@ -228,6 +231,9 @@ export const SandboxRenderer = forwardRef<SandboxRendererHandle, SandboxRenderer
 
     const modeRef = useRef<RenderMode>(mode);
     modeRef.current = mode;
+
+    const themeRef = useRef<"light" | "dark" | undefined>(theme);
+    themeRef.current = theme;
 
     const effectiveInteractionMode: SandboxInteractionMode =
       interactionMode ?? (selectionMode ? "inspect" : "off");
@@ -328,6 +334,9 @@ export const SandboxRenderer = forwardRef<SandboxRendererHandle, SandboxRenderer
         postToFrame({ type: "set-props", props: livePropsRef.current });
       }
       postToFrame({ type: "set-mode", mode: modeRef.current });
+      if (themeRef.current) {
+        postToFrame({ type: "set-theme", theme: themeRef.current });
+      }
       postToFrame({ type: "set-interaction-mode", mode: interactionModeRef.current });
       postToFrame({
         type: "set-comment-selected-selector",
@@ -471,6 +480,12 @@ export const SandboxRenderer = forwardRef<SandboxRendererHandle, SandboxRenderer
     useEffect(() => {
       postToFrame({ type: "set-mode", mode });
     }, [mode, postToFrame]);
+
+    useEffect(() => {
+      if (theme) {
+        postToFrame({ type: "set-theme", theme });
+      }
+    }, [theme, postToFrame]);
 
     useEffect(() => {
       postToFrame({ type: "set-interaction-mode", mode: effectiveInteractionMode });
@@ -626,6 +641,14 @@ export const SandboxRenderer = forwardRef<SandboxRendererHandle, SandboxRenderer
             break;
           }
           case "render-error": {
+            if (fallbackTimerRef.current !== null) {
+              window.clearTimeout(fallbackTimerRef.current);
+              fallbackTimerRef.current = null;
+            }
+            if (!isReadyNotifiedRef.current) {
+              isReadyNotifiedRef.current = true;
+              callbacksRef.current.onReady?.();
+            }
             if (typeof data.file === "string" && typeof data.error === "string") {
               callbacksRef.current.onRenderError?.({ file: data.file, error: data.error });
             }
@@ -776,6 +799,9 @@ export const SandboxRenderer = forwardRef<SandboxRendererHandle, SandboxRenderer
       if (initialProps && Object.keys(initialProps).length > 0) {
         url.searchParams.set("props", JSON.stringify(initialProps));
       }
+      if (themeRef.current) {
+        url.searchParams.set("theme", themeRef.current);
+      }
       if (reloadNonce > 0) {
         url.searchParams.set("_reload", String(reloadNonce));
       }
@@ -813,7 +839,7 @@ export const SandboxRenderer = forwardRef<SandboxRendererHandle, SandboxRenderer
         src={effectiveSrc}
         title={title}
         onLoad={handleLoad}
-        className={`h-full w-full border-0 bg-white ${interactive ? "" : "pointer-events-none"} ${className ?? ""}`}
+        className={`h-full w-full border-0 ${theme === "dark" ? "bg-[#0d0e10]" : "bg-white"} ${interactive ? "" : "pointer-events-none"} ${className ?? ""}`}
       />
     );
   },

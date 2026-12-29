@@ -24,6 +24,14 @@ export const DEFAULT_DESIGN_COLLECTIONS: DesignCollection[] = [
   { id: "motions", name: "动效", icon: "sparkles", order: 4 },
 ];
 
+export const DesignPrincipleSchema = z.object({
+  id: z.string().min(1).optional(),
+  title: z.string().min(1),
+  rule: z.string().min(1),
+  avoid: z.string().min(1).optional(),
+});
+export type DesignPrinciple = z.infer<typeof DesignPrincipleSchema>;
+
 /**
  * `ds.json` is the only required file in a DesignSystem directory. It never stores version
  * information — published SemVer versions live exclusively in the global registry.
@@ -34,6 +42,7 @@ export const DesignSystemManifestSchema = z.object({
   name: z.string().min(1),
   description: z.string(),
   createdAt: z.string().min(1),
+  principles: z.array(DesignPrincipleSchema).optional(),
   collections: z.array(DesignCollectionSchema).optional(),
 });
 
@@ -575,6 +584,7 @@ export const DdrIndexSchema = z.object({
 export interface DesignSystemSnapshot {
   manifest: DesignSystemManifest;
   collections?: DesignCollection[];
+  principles?: DesignPrinciple[];
   foundation: Foundation & { principlesMarkdown: string };
   perceptual?: PerceptualPatterns;
   tokens: DtcgTokenGroup;
@@ -582,4 +592,28 @@ export interface DesignSystemSnapshot {
   ddrs: Ddr[];
   glossary?: GlossaryTerm[];
   experiments?: ExperimentNote[];
+}
+
+/**
+ * Derive unified DesignPrinciple[] from `ds.json#principles`, falling back smoothly to legacy
+ * `foundation/foundation.json#principles` for older snapshots.
+ */
+export function deriveSnapshotPrinciples(
+  manifest: DesignSystemManifest,
+  foundation?: Foundation,
+): DesignPrinciple[] {
+  if (manifest.principles && manifest.principles.length > 0) {
+    return manifest.principles;
+  }
+  if (!foundation?.principles?.length) return [];
+  return foundation.principles.map((item, idx) =>
+    typeof item === "string"
+      ? { id: `p-${idx + 1}`, title: `原则 ${idx + 1}`, rule: item }
+      : {
+          id: item.id,
+          title: item.title,
+          rule: item.statement,
+          ...(item.example ? { avoid: item.example } : {}),
+        },
+  );
 }

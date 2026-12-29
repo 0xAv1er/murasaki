@@ -16,12 +16,12 @@ Use this skill after `design-discover` (or before designing a new page in an est
    - **Anti-Patterns**: Explicit bans against generic AI slop (purple-blue gradients, card-in-card nesting, side-stripe alert boxes, placeholder names like `John Doe`/`Sarah Chen`, empty image frames).
    - **Color Proportions & Density Tiers**: Declare surface/ink/accent ratios and when to use `spacious` vs `regular` vs `compact` blocks.
    - **Visual Loudness & Global Interaction States**: Rank CTA loudness (primary / secondary / ghost / link) and unify Hover / Focus / Selected rules across all controls.
-   - **Iconography, Layers, Focus & Motion Specs**: Record structured rules in `foundation/perceptual.json` (`iconography`, `controlHeights`, `layers`, `focus`, `motionSpec`) so visual specifications render directly in the Design System browser and stay auditable.
+   - **Design Principles & Redlines**: Record concise structured principles (`{ id, title, rule, avoid }`) directly in `design-systems/<dsId>/ds.json#principles` (zero `.md` files inside the Design System directory; never create `foundation/` or `perceptual.json`). Put all concrete numeric values (colors, typography, spacing, radius, shadows, durations, easings) in `design-systems/<dsId>/tokens.dtcg.json`.
 3. **Decompose by User Actions & Choose a Non-Template Macrostructure** (*Design Systems*, Ch. 8 + Hallmark):
    - List the 2–4 core actions the user must accomplish on this screen before naming UI widgets.
    - Select a purposeful macrostructure tailored to the Surface Mode rather than defaulting to `Centered Hero -> 3 Icon Cards -> Testimonials -> CTA`.
 4. **Reuse vs. Extend by Specificity Scale** (*Design Systems*, Ch. 8.5):
-   - Inventory existing Components and Patterns from `murasaki_inspect` (`{ workspaceId, ... }`) and `murasaki_ds_query` (`{ workspaceId, ... }`).
+   - Inventory existing Components and Patterns via two-step lookup: `murasaki_ds_query` (`{ workspaceId, ... }`) for lightweight index discovery, then `murasaki_ds_get` (`{ workspaceId, kind, id }`) for exact full contracts. After any Design System edit, run `murasaki_ds_validate` (`{ workspaceId }`).
    - Before merging two similar blocks into one generic component, apply the **Change Test**: *"If I change the style of A tomorrow, do I want B to change too?"* If not, keep them distinct with specific names.
    - First-time page-specific UI stays local as a small-scale experiment; only clearly general primitives belong in the shared Design System immediately.
 5. **Multi-App & Multi-Surface Architecture (When Spanning Devices)**:

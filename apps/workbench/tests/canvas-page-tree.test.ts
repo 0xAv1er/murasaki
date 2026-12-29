@@ -11,7 +11,7 @@ import {
   resolveCanvasBootPage,
 } from "../src/renderer/src/components/canvas/canvas-page-tree-model.js";
 
-const SECTIONS = ["overview", "colors", "typography", "spacing", "motion"] as const;
+const SECTIONS = ["colors", "typography", "spacing", "motion"] as const;
 
 function makeDsPages(
   dsId: string,
@@ -83,8 +83,8 @@ describe("CanvasPageTreeMenu DS grouping model (TC-16)", () => {
     expect(result.groups.map((group) => group.dsId)).toEqual(["ext-ds", "local-ds"]);
     expect(result.groups.map((group) => group.dsName)).toEqual(["Ink UI", "Local Brand"]);
     for (const group of result.groups) {
-      expect(group.languagePages).toHaveLength(5);
-      expect(group.totalCount).toBeGreaterThanOrEqual(6);
+      expect(group.languagePages).toHaveLength(4);
+      expect(group.totalCount).toBeGreaterThanOrEqual(5);
     }
     expect(result.groups[1]?.collectionGroups[0]?.items[0]?.id).toBe(
       makeDsCollectionPageId("local-ds", "exemplars", "pricing-page"),
@@ -143,18 +143,11 @@ describe("CanvasPageTreeMenu DS grouping model (TC-16)", () => {
     }
   });
 
-  it("auto-selects the first DS overview page and detects an empty canvas state", () => {
+  it("treats canvas with no explicit pages as empty (Design System lives in its own top-level view)", () => {
     const dsPages = makeDsPages("ext-ds", "Ink UI", []);
     const dsOnly = resolveCanvasBootPage({ explicitPageCount: 0, pages: dsPages });
-    expect(dsOnly.isEmptyCanvas).toBe(false);
-    expect(dsOnly.fallbackPageId).toBe(makeDsLanguagePageId("ext-ds", "overview"));
-
-    const withoutOverview = dsPages.filter(
-      (page) => parseDsLanguagePageId(page.id)?.section !== "overview",
-    );
-    const fallback = resolveCanvasBootPage({ explicitPageCount: 0, pages: withoutOverview });
-    expect(fallback.isEmptyCanvas).toBe(false);
-    expect(fallback.fallbackPageId).toBe(withoutOverview[0]?.id);
+    expect(dsOnly.isEmptyCanvas).toBe(true);
+    expect(dsOnly.fallbackPageId).toBeNull();
 
     const empty = resolveCanvasBootPage({ explicitPageCount: 0, pages: [] });
     expect(empty.isEmptyCanvas).toBe(true);

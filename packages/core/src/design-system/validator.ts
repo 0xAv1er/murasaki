@@ -9,6 +9,7 @@ import {
   DdrIndexSchema,
   DEFAULT_DESIGN_COLLECTIONS,
   DEFAULT_DESIGN_SYSTEM_FOUNDATION,
+  deriveSnapshotPrinciples,
   type DesignAsset,
   DesignAssetSchema,
   type DesignCollection,
@@ -193,6 +194,7 @@ async function scanIndexAssets(
 async function scanCollectionAssets(
   rootDir: string,
   declaredCollections: DesignCollection[],
+  strictDeclaredCollections: boolean,
   issues: ValidationIssue[],
 ): Promise<ScannedAsset[]> {
   const results: ScannedAsset[] = [];
@@ -246,7 +248,8 @@ async function scanCollectionAssets(
 
   // Custom `collections/<colId>/` (takes priority over the built-in dirs on dedup).
   const collectionsRoot = path.join(rootDir, "collections");
-  const colIds = new Set<string>(declaredCollections.map((c) => c.id));
+  const declaredIdSet = new Set<string>(declaredCollections.map((c) => c.id));
+  const colIds = new Set<string>(declaredIdSet);
   if (existsSync(collectionsRoot)) {
     const diskDirs = await readDirectoryOrIssue(
       collectionsRoot,
@@ -255,7 +258,15 @@ async function scanCollectionAssets(
       issues,
     );
     for (const entry of diskDirs) {
-      if (entry.isDirectory()) colIds.add(entry.name);
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      if (strictDeclaredCollections && !declaredIdSet.has(entry.name)) {
+        issues.push({
+          layer: "collections",
+          path: `collections/${entry.name}`,
+          message: `Undeclared collection directory "collections/${entry.name}". Declare "${entry.name}" in ds.json#collections.`,
+        });
+      }
+      colIds.add(entry.name);
     }
   }
 
@@ -312,37 +323,58 @@ async function scanCollectionAssets(
         }
       }
     }
-    // `collections/<colId>/<id>/spec.json`
+    // Directory-scoped assets: `collections/<colId>/<assetId>/asset.json` (canonical) or `spec.json` (legacy).
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-      const specPath = path.join(colDir, entry.name, "spec.json");
-      if (!existsSync(specPath)) continue;
+      const assetDir = path.join(colDir, entry.name);
+      const canonicalFile = existsSync(path.join(assetDir, "asset.json"))
+        ? "asset.json"
+        : existsSync(path.join(assetDir, "spec.json"))
+          ? "spec.json"
+          : null;
+      if (!canonicalFile) continue;
+      const relAssetDir = `collections/${colId}/${entry.name}`;
+      const relSpecPath = `${relAssetDir}/${canonicalFile}`;
       const specRaw = await readJsonIfExists(
         rootDir,
-        `collections/${colId}/${entry.name}/spec.json`,
+        relSpecPath,
         `collections:${colId}`,
         issues,
       );
       if (specRaw === undefined) continue;
-      const parsed = DesignAssetSchema.safeParse(
-        isPlainObject(specRaw) ? { id: entry.name, collectionId: colId, ...specRaw } : specRaw,
-      );
+      const candidate: Record<string, unknown> = isPlainObject(specRaw)
+        ? { id: entry.name, collectionId: colId, ...specRaw }
+        : ({} as Record<string, unknown>);
+      // Auto-discover conventional `index.tsx` and `preview.tsx` when omitted in `asset.json`.
+      if (isPlainObject(specRaw)) {
+        if (!("sourceFile" in candidate) && existsSync(path.join(assetDir, "index.tsx"))) {
+          candidate.sourceFile = `${relAssetDir}/index.tsx`;
+        }
+        if (!("specimen" in candidate) && !("entry" in candidate) && !("file" in candidate)) {
+          if (existsSync(path.join(assetDir, "preview.tsx"))) {
+            candidate.specimen = { file: `${relAssetDir}/preview.tsx` };
+          } else if (existsSync(path.join(assetDir, "index.tsx"))) {
+            candidate.specimen = { file: `${relAssetDir}/index.tsx` };
+          }
+        }
+      }
+      const parsed = DesignAssetSchema.safeParse(isPlainObject(specRaw) ? candidate : specRaw);
       if (!parsed.success) {
-        collectZodIssues(`collections:${colId}:${entry.name}/spec.json`, parsed.error, issues);
+        collectZodIssues(`collections:${colId}:${entry.name}/${canonicalFile}`, parsed.error, issues);
         continue;
       }
       const key = `${parsed.data.collectionId}:${parsed.data.id}`;
       if (collectionSeenKeys.has(key)) {
         issues.push({
           layer: `collections:${colId}`,
-          path: `${entry.name}/spec.json#${parsed.data.id}`,
+          path: `${entry.name}/${canonicalFile}#${parsed.data.id}`,
           message: `Duplicate asset id "${parsed.data.id}" in collection "${colId}".`,
         });
       } else {
         collectionSeenKeys.add(key);
         results.push({
           asset: parsed.data,
-          file: `collections/${colId}/${entry.name}/spec.json`,
+          file: relSpecPath,
           source: "collection",
         });
       }
@@ -384,9 +416,11 @@ export async function validateDesignSystemDir(dsDir: string): Promise<Validation
     return { valid: false, issues };
   }
 
-  const tokensPath = existsSync(path.join(dsDir, "tokens", "tokens.dtcg.json"))
-    ? "tokens/tokens.dtcg.json"
-    : "tokens.json";
+  const tokensPath = existsSync(path.join(dsDir, "tokens.dtcg.json"))
+    ? "tokens.dtcg.json"
+    : existsSync(path.join(dsDir, "tokens", "tokens.dtcg.json"))
+      ? "tokens/tokens.dtcg.json"
+      : "tokens.json";
   const tokensRaw = await readJsonIfExists(dsDir, tokensPath, "tokens", issues);
   let tokens: DesignSystemSnapshot["tokens"] | undefined;
   if (tokensRaw !== undefined) {
@@ -489,11 +523,18 @@ export async function validateDesignSystemDir(dsDir: string): Promise<Validation
     }
   }
 
-  const declaredCollections =
-    manifestRes.data.collections && manifestRes.data.collections.length > 0
-      ? manifestRes.data.collections
-      : DEFAULT_DESIGN_COLLECTIONS;
-  const scanned = await scanCollectionAssets(dsDir, declaredCollections, issues);
+  const hasExplicitCollections = Boolean(
+    manifestRes.data.collections && manifestRes.data.collections.length > 0,
+  );
+  const declaredCollections = hasExplicitCollections
+    ? (manifestRes.data.collections as DesignCollection[])
+    : DEFAULT_DESIGN_COLLECTIONS;
+  const scanned = await scanCollectionAssets(
+    dsDir,
+    declaredCollections,
+    hasExplicitCollections,
+    issues,
+  );
   const assets = scanned.map((s) => s.asset);
 
   // Cross-reference specimen.file / sourceFile must stay inside the DS dir and physically exist.
@@ -523,10 +564,13 @@ export async function validateDesignSystemDir(dsDir: string): Promise<Validation
     return { valid: false, issues };
   }
 
+  const resolvedFoundation = foundation ?? DEFAULT_DESIGN_SYSTEM_FOUNDATION;
+  const principles = deriveSnapshotPrinciples(manifestRes.data, foundation);
   const snapshot: DesignSystemSnapshot = {
     manifest: manifestRes.data,
     collections: declaredCollections,
-    foundation: foundation ?? DEFAULT_DESIGN_SYSTEM_FOUNDATION,
+    principles,
+    foundation: resolvedFoundation,
     ...(perceptual ? { perceptual } : {}),
     tokens: tokens ?? {},
     assets,
@@ -536,4 +580,70 @@ export async function validateDesignSystemDir(dsDir: string): Promise<Validation
   };
 
   return { valid: true, issues: [], snapshot };
+}
+
+export interface WorkspaceDsValidationItem {
+  dsId: string;
+  rootDir: string;
+  valid: boolean;
+  issues: ValidationIssue[];
+}
+
+/**
+ * Validate all local Design Systems (or a specific `dsId`) inside a Workspace directory.
+ */
+export async function validateWorkspaceDesignSystems(
+  workspaceDir: string,
+  dsId?: string,
+): Promise<{ valid: boolean; results: WorkspaceDsValidationItem[] }> {
+  const localRoot = path.join(path.resolve(workspaceDir), "design-systems");
+  if (!existsSync(localRoot)) {
+    if (dsId) {
+      return {
+        valid: false,
+        results: [
+          {
+            dsId,
+            rootDir: path.join(localRoot, dsId),
+            valid: false,
+            issues: [
+              {
+                layer: "manifest",
+                path: "ds.json",
+                message: `Local Design System "${dsId}" does not exist.`,
+              },
+            ],
+          },
+        ],
+      };
+    }
+    return { valid: true, results: [] };
+  }
+
+  let targetIds: string[];
+  if (dsId) {
+    targetIds = [dsId];
+  } else {
+    const entries = await readdir(localRoot, { withFileTypes: true });
+    targetIds = entries
+      .filter((e) => e.isDirectory() && !e.name.startsWith("."))
+      .map((e) => e.name)
+      .sort();
+  }
+
+  const results: WorkspaceDsValidationItem[] = [];
+  for (const id of targetIds) {
+    const rootDir = path.join(localRoot, id);
+    const res = await validateDesignSystemDir(rootDir);
+    results.push({
+      dsId: id,
+      rootDir,
+      valid: res.valid,
+      issues: res.issues,
+    });
+  }
+  return {
+    valid: results.every((r) => r.valid),
+    results,
+  };
 }

@@ -8,7 +8,11 @@ import {
   resolveWorkspaceDesignSystem,
 } from "../design-system/resolver.js";
 import { resolveDtcgTokens } from "../design-system/token-exporter.js";
-import { validateDesignSystemDir } from "../design-system/validator.js";
+import {
+  validateDesignSystemDir,
+  validateWorkspaceDesignSystems,
+  type WorkspaceDsValidationItem,
+} from "../design-system/validator.js";
 import {
   DesignSystemNotFoundError,
   DesignSystemValidationError,
@@ -50,10 +54,34 @@ export interface DsQueryResultItem {
   kind: "asset" | "token";
   id: string;
   name: string;
+  sourceId?: string;
   collectionId?: string;
   summary?: string;
   file: string;
   spec?: unknown;
+}
+
+export interface DsGetResult {
+  found: boolean;
+  kind: "asset" | "token";
+  id: string;
+  sourceId?: string;
+  collectionId?: string;
+  file?: string;
+  asset?: DesignAsset;
+  token?: {
+    path: string;
+    type: string;
+    rawValue: unknown;
+    resolvedValue?: unknown;
+    description?: string;
+    source?: {
+      sourceId: string;
+      sourceLabel: string;
+      sourceKind: "local" | "upstream";
+      overrides?: { sourceId: string; sourceLabel: string; previousValue: string };
+    };
+  };
 }
 
 export interface RegistryDesignSystemSummary {
@@ -542,6 +570,7 @@ export class DesignSystemRegistryService {
           kind: "asset",
           id: a.id,
           name: a.name,
+          ...(sourceId ? { sourceId } : {}),
           collectionId: a.collectionId,
           summary: a.description || undefined,
           file: a.sourceFile ?? specimenFile ?? "",
@@ -560,13 +589,104 @@ export class DesignSystemRegistryService {
           kind: "token",
           id: tokenPath,
           name: tokenPath,
+          ...(sourceId ? { sourceId } : {}),
           summary: String(value),
-          file: "tokens/tokens.dtcg.json",
+          file: "tokens.dtcg.json",
           spec: { path: tokenPath, value },
         });
       }
     }
 
     return results;
+  }
+
+  /**
+   * Fetch a single Design System asset (full contract) or token (resolved value + provenance) by exact id.
+   */
+  async getDesignSystemItem(input: {
+    workspaceId: string;
+    appId?: string;
+    dsId?: string;
+    kind: "asset" | "token";
+    id: string;
+    collectionId?: string;
+  }): Promise<DsGetResult> {
+    assertValidWorkspaceId(input.workspaceId);
+    if (input.dsId !== undefined) {
+      assertValidDsId(input.dsId);
+    }
+    const workspaceDir = this.homeStore.getWorkspaceDir(input.workspaceId);
+    const resolved = await resolveWorkspaceDesignSystem({
+      workspaceDir,
+      appId: input.appId,
+      homeDir: this.homeStore.homeDir,
+    });
+
+    if (input.kind === "asset") {
+      const match = resolved.assets.find(
+        (a) =>
+          a.id === input.id &&
+          (!input.dsId || a.sourceId === input.dsId) &&
+          (!input.collectionId || a.collectionId === input.collectionId),
+      );
+      if (!match) {
+        return { found: false, kind: "asset", id: input.id };
+      }
+      const specimenFile =
+        match.specimen && typeof match.specimen === "object"
+          ? ((match.specimen as { file?: string }).file ?? "")
+          : "";
+      return {
+        found: true,
+        kind: "asset",
+        id: match.id,
+        sourceId: match.sourceId,
+        collectionId: match.collectionId,
+        file: match.sourceFile ?? specimenFile ?? "",
+        asset: match,
+      };
+    }
+
+    const flat = flattenDtcgTokens(resolved.snapshot.tokens);
+    const leaf = flat.get(input.id);
+    if (!leaf) {
+      return { found: false, kind: "token", id: input.id };
+    }
+    const source = resolved.tokenSources[input.id];
+    if (input.dsId && source && source.sourceId !== input.dsId) {
+      return { found: false, kind: "token", id: input.id };
+    }
+    const resolvedTokens = resolveDtcgTokens(resolved.snapshot.tokens);
+    const resolvedEntry = resolvedTokens.find((entry) => entry.path === input.id);
+    return {
+      found: true,
+      kind: "token",
+      id: input.id,
+      ...(source?.sourceId ? { sourceId: source.sourceId } : {}),
+      file: "tokens.dtcg.json",
+      token: {
+        path: input.id,
+        type: leaf.$type,
+        rawValue: leaf.$value,
+        ...(resolvedEntry ? { resolvedValue: resolvedEntry.value } : {}),
+        ...(leaf.$description ? { description: leaf.$description } : {}),
+        ...(source ? { source } : {}),
+      },
+    };
+  }
+
+  /**
+   * Deterministically validate local Design System directories in a workspace.
+   */
+  async validateWorkspaceDesignSystems(input: {
+    workspaceId: string;
+    dsId?: string;
+  }): Promise<{ valid: boolean; results: WorkspaceDsValidationItem[] }> {
+    assertValidWorkspaceId(input.workspaceId);
+    if (input.dsId !== undefined) {
+      assertValidDsId(input.dsId);
+    }
+    const workspaceDir = this.homeStore.getWorkspaceDir(input.workspaceId);
+    return validateWorkspaceDesignSystems(workspaceDir, input.dsId);
   }
 }

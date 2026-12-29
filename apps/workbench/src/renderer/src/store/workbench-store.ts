@@ -23,6 +23,8 @@ export {
   type CanvasTool,
   type CanvasViewport,
   DEFAULT_CLIENT_SETTINGS,
+  type DsLanguageTabSection,
+  type DsViewTarget,
   type HomeSection,
   type PresentationMode,
   type RightDrawerMode,
@@ -46,6 +48,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   errorMessage: null,
   statusBanner: null,
   activeTab: "home",
+  dsActiveView: { kind: "language", section: "principles" },
+  dsSourceFilter: "merged",
   homeSection: "overview",
   sidebarOpen: true,
   rightDrawer: null,
@@ -114,7 +118,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       activeTab,
       settingsOpen: false,
       workspaceSettingsOpen: false,
-      presentationMode: activeTab === "home" ? "off" : state.presentationMode,
+      presentationMode: activeTab !== "canvas" ? "off" : state.presentationMode,
     }));
     if (activeTab === "home") {
       void window.murasaki.workspace
@@ -123,6 +127,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         .catch((error) => set({ errorMessage: toErrMessage(error) }));
     }
   },
+  setDsActiveView: (dsActiveView) => set({ dsActiveView }),
+  setDsSourceFilter: (dsSourceFilter) => set({ dsSourceFilter }),
   setHomeSection: (homeSection) => set({ homeSection }),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
   setRightDrawer: (rightDrawer) => set({ rightDrawer }),
@@ -575,20 +581,33 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       return;
     }
     try {
-      const [workspaceInspection, workspaceResolvedDs] = await Promise.all([
+      const contextChanged = get().canvasContextKey !== workspaceId;
+      const [workspaceInspection, workspaceResolvedDs, loaded, flowsDoc] = await Promise.all([
         window.murasaki.workspace.inspect(workspaceId),
         window.murasaki.workspace.inspectResolvedDs(workspaceId),
+        window.murasaki.canvas.load(workspaceId),
+        window.murasaki.canvas.loadFlows(workspaceId),
       ]);
+      const prevPage = get().activeCanvasPageId;
+      const validPage =
+        !contextChanged && prevPage && loaded.canvas.pages.some((p) => p.id === prevPage)
+          ? prevPage
+          : (loaded.canvas.activePage ?? loaded.canvas.pages[0]?.id ?? null);
       set({
         activeWorkspaceId: workspaceId,
         workspaceInspection,
         workspaceResolvedDs,
+        canvasDoc: loaded.canvas,
+        canvasContextKey: workspaceId,
+        canvasPersisted: loaded.persisted,
+        discoveredModules: loaded.discoveredModules,
+        presentationFlows: flowsDoc.flows,
+        activeCanvasPageId: validPage,
         serverError: null,
         acpError: null,
       });
       void get().refreshTimeline();
       await Promise.all([
-        get().loadCanvas(),
         get().refreshActiveAcpSession(),
         get().refreshComments(workspaceId),
       ]);

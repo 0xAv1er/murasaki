@@ -43,6 +43,7 @@ export interface MurasakiMountOptions {
   file: string;
   exportName?: string;
   mode?: MurasakiRenderMode;
+  theme?: "light" | "dark";
   props?: Record<string, unknown>;
   label?: string;
   basePrefix?: string;
@@ -342,9 +343,28 @@ interface StageHostProps {
   resolvedName: string;
   file: string;
   initialMode: MurasakiRenderMode;
+  initialTheme?: "light" | "dark";
   initialProps: Record<string, unknown>;
   label?: string;
   directMount?: boolean;
+}
+
+function applyDocumentTheme(theme: "light" | "dark" | undefined): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  if (theme === "dark") {
+    root.classList.add("dark");
+    root.setAttribute("data-theme", "dark");
+    root.style.colorScheme = "dark";
+  } else if (theme === "light") {
+    root.classList.remove("dark");
+    root.setAttribute("data-theme", "light");
+    root.style.colorScheme = "light";
+  } else {
+    root.classList.remove("dark");
+    root.removeAttribute("data-theme");
+    root.style.colorScheme = "";
+  }
 }
 
 function StageHost({
@@ -352,13 +372,19 @@ function StageHost({
   resolvedName,
   file,
   initialMode,
+  initialTheme,
   initialProps,
   label,
   directMount = false,
 }: StageHostProps) {
   const [liveProps, setLiveProps] = useState<Record<string, unknown>>(initialProps);
   const [mode, setMode] = useState<MurasakiRenderMode>(initialMode);
+  const [theme, setTheme] = useState<"light" | "dark" | undefined>(initialTheme);
   const [lastIntent, setLastIntent] = useState<MurasakiRouterNavigateIntent | null>(null);
+
+  useEffect(() => {
+    applyDocumentTheme(theme);
+  }, [theme]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -384,6 +410,8 @@ function StageHost({
           msg.mode === "standalone")
       ) {
         setMode(msg.mode);
+      } else if (msg.type === "set-theme" && (msg.theme === "light" || msg.theme === "dark")) {
+        setTheme(msg.theme);
       } else if (msg.type === "css-reload") {
         const link = document.querySelector<HTMLLinkElement>(
           'link[rel="stylesheet"][href*="/__murasaki/styles.css"]',
@@ -486,8 +514,21 @@ function StageHost({
   );
 
   if (mode === "component") {
+    const stageBg =
+      theme === "dark"
+        ? "#0d0e10"
+        : theme === "light"
+          ? "#ffffff"
+          : "var(--semantic-bg-canvas, var(--semantic-background, #faf9f7))";
+    const stageColor =
+      theme === "dark"
+        ? "#ededef"
+        : theme === "light"
+          ? "#0f172a"
+          : "var(--semantic-text-primary, var(--semantic-foreground, #0f172a))";
     return (
       <div
+        data-stage-theme={theme ?? "auto"}
         style={{
           minHeight: "100vh",
           padding: 24,
@@ -496,8 +537,8 @@ function StageHost({
           alignItems: "center",
           justifyContent: "center",
           gap: 16,
-          background: "var(--semantic-bg-canvas, var(--semantic-background, #faf9f7))",
-          color: "var(--semantic-text-primary, var(--semantic-foreground, #0f172a))",
+          background: stageBg,
+          color: stageColor,
           fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
           boxSizing: "border-box",
         }}
@@ -529,6 +570,12 @@ export async function mount(options: MurasakiMountOptions): Promise<void> {
   const mode: MurasakiRenderMode =
     options.mode ??
     (window.parent === window && window.__MURASAKI_ROUTES__ ? "standalone" : "canvas");
+  const rawUrlTheme =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("theme") : null;
+  const initialTheme: "light" | "dark" | undefined =
+    options.theme ??
+    (rawUrlTheme === "dark" ? "dark" : rawUrlTheme === "light" ? "light" : undefined);
+  applyDocumentTheme(initialTheme);
   const initialProps = readUrlProps(options.props);
 
   try {
@@ -542,6 +589,7 @@ export async function mount(options: MurasakiMountOptions): Promise<void> {
         resolvedName={resolvedName}
         file={options.file}
         initialMode={mode}
+        initialTheme={initialTheme}
         initialProps={initialProps}
         label={options.label}
       />,

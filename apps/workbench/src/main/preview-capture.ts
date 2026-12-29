@@ -229,6 +229,15 @@ async function runWorkspacePreviewCapture(options: {
       win,
       Math.max(1_000, Math.min(PREVIEW_RESOURCE_BUDGET_MS, remainingMs())),
     );
+    const hasDiagnosticOrEmptyStage = (await win.webContents
+      .executeJavaScript(
+        `Boolean(document.querySelector('[data-murasaki-error="true"], [data-murasaki-empty-stage="true"]'))`,
+        true,
+      )
+      .catch(() => false)) as boolean;
+    if (hasDiagnosticOrEmptyStage) {
+      return { saved: false };
+    }
     await freezeForThumbnail(win, { isMobile, mobileWidth, captureHeight });
 
     const rect = { x: 0, y: 0, width: captureWidth, height: captureHeight };

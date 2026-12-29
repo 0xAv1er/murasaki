@@ -9,12 +9,12 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { AttachmentMediaGallery } from "@/components/AttachmentMediaGallery";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { DesignComment } from "../../../../shared/ipc-types";
 import { commentPinColorClass } from "./canvas-geometry";
+import { CommentComposer, type CommentDraftAttachment } from "./CommentComposer";
 
 export interface CanvasCommentPinProps {
   comment: DesignComment;
@@ -28,7 +28,11 @@ export interface CanvasCommentPinProps {
   pinScale?: number;
   onSelect: (commentId: string) => void;
   onExpandChange: (commentId: string, expanded: boolean) => void;
-  onReply: (commentId: string, body: string) => void;
+  onReply: (
+    commentId: string,
+    body: string,
+    attachments?: CommentDraftAttachment[],
+  ) => void | Promise<void>;
   onRunEdit: (prompt: string, commentId: string) => void;
   onToggleStatus: (comment: DesignComment) => Promise<void>;
   onDelete: (commentId: string) => Promise<void>;
@@ -59,7 +63,7 @@ export function CanvasCommentPin({
   const { t } = useI18n();
   const [hoverOpen, setHoverOpen] = useState(false);
   const [pinnedOpen, setPinnedOpen] = useState(false);
-  const [replyDraft, setReplyDraft] = useState("");
+  const [replyOpen, setReplyOpen] = useState(false);
   const openTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
 
@@ -318,35 +322,37 @@ export function CanvasCommentPin({
             })}
           </div>
 
-          {/* Quick Reply */}
+          {/* Douyin-style On-Demand Reply Composer */}
           {!isClosed && (
-            <div className="flex items-center gap-1.5 border-t border-border/60 p-2">
-              <Input
-                value={replyDraft}
-                onChange={(e) => setReplyDraft(e.target.value)}
-                onFocus={() => setPinnedOpen(true)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey && replyDraft.trim()) {
-                    e.preventDefault();
-                    onReply(comment.id, replyDraft.trim());
-                    setReplyDraft("");
-                  }
-                }}
-                placeholder={t("canvas.commentReplyPlaceholder")}
-                className="h-7 text-xs"
-              />
-              <button
-                type="button"
-                disabled={!replyDraft.trim()}
-                onClick={() => {
-                  if (!replyDraft.trim()) return;
-                  onReply(comment.id, replyDraft.trim());
-                  setReplyDraft("");
-                }}
-                className="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground transition-opacity disabled:opacity-40"
-              >
-                <CornerDownLeftIcon className="size-3.5" />
-              </button>
+            <div className="border-t border-border/60 p-2">
+              {replyOpen ? (
+                <CommentComposer
+                  autoFocus
+                  compact
+                  rows={2}
+                  placeholder={t("canvas.commentReplyPlaceholder")}
+                  submitLabel={t("canvas.commentReplySend")}
+                  cancelLabel={t("common.cancel")}
+                  onFocus={() => setPinnedOpen(true)}
+                  onCancel={() => setReplyOpen(false)}
+                  onSubmit={async (body, attachments) => {
+                    await onReply(comment.id, body, attachments);
+                    setReplyOpen(false);
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinnedOpen(true);
+                    setReplyOpen(true);
+                  }}
+                  className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <CornerDownLeftIcon className="size-3" />
+                  <span>追评 / 回复</span>
+                </button>
+              )}
             </div>
           )}
         </PopoverContent>

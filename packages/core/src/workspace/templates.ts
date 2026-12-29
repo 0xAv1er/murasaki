@@ -1142,7 +1142,7 @@ export function Button({ variant = "primary", children = "Button", ...rest }: Bu
 }
 
 function createStarterButtonSpecimenTsx(): string {
-  return `import { Button } from "./Button";
+  return `import { Button } from "./index";
 
 export function ButtonSpecimen() {
   return (
@@ -1158,49 +1158,59 @@ export function ButtonSpecimen() {
 }
 
 /**
- * Write a minimal progressive DesignSystem starter into `<workspace>/design-systems/<dsId>/`.
+ * Write a minimal engineering-grade DesignSystem starter into `<workspace>/design-systems/<dsId>/`.
+ * Strictly zero Markdown files: `ds.json`, `tokens.dtcg.json`, and `collections/<col>/<asset>/`.
  */
 export async function writeStarterLocalDesignSystem(
   targetDsDir: string,
   input: { id: string; name: string; description: string; createdAt?: string },
 ): Promise<void> {
   const createdAt = input.createdAt ?? new Date().toISOString();
-  const manifest = createStarterManifest({
+  const baseManifest = createStarterManifest({
     id: input.id,
     name: input.name,
     description: input.description,
     createdAt,
   });
-  const foundation = createStarterFoundation();
-  const perceptual = createStarterPerceptualPatterns();
+  const manifest = {
+    ...baseManifest,
+    principles: [
+      {
+        id: "clarity-over-decoration",
+        title: "Clarity over decoration",
+        rule: "Keep surfaces crisp and token-driven with a single clear primary action per region.",
+        avoid: "Multiple competing primary buttons or hardcoded hex values.",
+      },
+      {
+        id: "predictable-semantics",
+        title: "Predictable semantics",
+        rule: "Reuse registered collection assets and semantic tokens across all pages.",
+        avoid: "One-off inline styles that bypass the Design System.",
+      },
+    ],
+  };
   const tokens = createStarterTokens();
-  const button = createStarterButtonAsset();
+  const rawButton = createStarterButtonAsset();
+  const buttonAsset = {
+    ...rawButton,
+    sourceFile: "collections/components/button/index.tsx",
+    specimen: { file: "collections/components/button/preview.tsx", export: "ButtonSpecimen" },
+  };
 
   await Promise.all([
     writeJsonAtomic(path.join(targetDsDir, "ds.json"), manifest),
-    writeJsonAtomic(path.join(targetDsDir, "foundation", "foundation.json"), foundation),
-    writeJsonAtomic(path.join(targetDsDir, "foundation", "perceptual.json"), perceptual),
-    writeFileAtomic(
-      path.join(targetDsDir, "foundation", "principles.md"),
-      `# ${input.name} — Foundation Principles\n\n1. Clarity over decoration.\n2. Predictable semantics.\n`,
+    writeJsonAtomic(path.join(targetDsDir, "tokens.dtcg.json"), tokens),
+    writeJsonAtomic(
+      path.join(targetDsDir, "collections", "components", "button", "asset.json"),
+      buttonAsset,
     ),
-    writeJsonAtomic(path.join(targetDsDir, "tokens", "tokens.dtcg.json"), tokens),
-    writeJsonAtomic(path.join(targetDsDir, "components", "button.component.json"), button),
     writeFileAtomic(
-      path.join(targetDsDir, "code", "react", "Button.tsx"),
+      path.join(targetDsDir, "collections", "components", "button", "index.tsx"),
       createStarterButtonTsx(),
     ),
     writeFileAtomic(
-      path.join(targetDsDir, "code", "react", "Button.specimen.tsx"),
+      path.join(targetDsDir, "collections", "components", "button", "preview.tsx"),
       createStarterButtonSpecimenTsx(),
     ),
-    writeJsonAtomic(path.join(targetDsDir, "patterns", "index.json"), { patterns: [] }),
-    writeJsonAtomic(path.join(targetDsDir, "exemplars", "index.json"), { exemplars: [] }),
-    writeJsonAtomic(path.join(targetDsDir, "motions", "index.json"), { motions: [] }),
-    writeJsonAtomic(path.join(targetDsDir, "ddr", "index.json"), { ddrs: [] }),
-    writeJsonAtomic(path.join(targetDsDir, "shared-language", "glossary.json"), { terms: [] }),
-    writeJsonAtomic(path.join(targetDsDir, "shared-language", "experiments.json"), {
-      experiments: [],
-    }),
   ]);
 }

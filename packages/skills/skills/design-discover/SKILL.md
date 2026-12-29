@@ -23,7 +23,7 @@ Use this skill at the start of a new product, design system, or major visual dir
 4. **Render 2–3 Element Collages on Canvas (Mandatory for open-ended direction)**:
    - Inspired by *Design Systems* (Style Tiles & Element Collages), do NOT jump straight into 3 full multi-section pages.
    - Render **2–3 compact Element Collage frames** (`~560 × 480` each) side-by-side on the Canvas. Each collage shows: typography hierarchy sample, color proportion bar, one primary + secondary button pair, one representative card/row, and one status badge.
-   - Put them in a `canvas.json` group with `"kind": "variants"`, `"choose": true`, and `"recommend": "<best-frame-id>"` so the user can visually compare and click their preferred direction right on the Canvas.
+   - Put them in a `canvas.json` group under `groups.<groupId>` with required `"page": "<page-id>"`, `"title"`, `"kind": "variants"`, `"choose": true`, `"recommend": "<best-frame-id>"`, and `"frames": [...]` (do NOT put a `groups` array on `pages[]`) so the user can visually compare and click their preferred direction right on the Canvas.
 5. **Confirm & Hand Off — MANDATORY STOP & WAIT FOR USER CHOICE (Gate 1)**:
    - Verify the Element Collages live via `preview_console` and `preview_screenshot` (`{ workspaceId, ... }`).
    - Summarize the 2–3 options in plain design language.

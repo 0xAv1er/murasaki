@@ -14,8 +14,10 @@ import {
   type Ddr,
   DEFAULT_DESIGN_COLLECTIONS,
   DEFAULT_DESIGN_SYSTEM_FOUNDATION,
+  deriveSnapshotPrinciples,
   type DesignAsset,
   type DesignCollection,
+  type DesignPrinciple,
   DesignSystemIdSchema,
   type DesignSystemSnapshot,
   type DtcgTokenGroup,
@@ -53,6 +55,7 @@ export interface ProvenanceTag {
 
 export interface ResolvedDesignAssetItem extends DesignAsset, ProvenanceTag {}
 export interface ResolvedDdrItem extends Ddr, ProvenanceTag {}
+export interface ResolvedDesignPrincipleItem extends DesignPrinciple, ProvenanceTag {}
 
 export interface ResolvedTokenSourceInfo {
   sourceId: string;
@@ -81,6 +84,7 @@ export interface ResolvedWorkspaceDesignSystem {
   missingUpstreams: ExternalDsRef[];
   sources: DesignSystemSourceMeta[];
   collections: DesignCollection[];
+  principles: ResolvedDesignPrincipleItem[];
   snapshot: DesignSystemSnapshot;
   assets: ResolvedDesignAssetItem[];
   tokenSources: Record<string, ResolvedTokenSourceInfo>;
@@ -317,6 +321,7 @@ export async function resolveWorkspaceDesignSystem(options: {
   const tokenSources: Record<string, ResolvedTokenSourceInfo> = {};
   const tokenFlatValues: Record<string, string> = {};
   const collectionMap = new Map<string, DesignCollection>();
+  const principleMap = new Map<string, ResolvedDesignPrincipleItem>();
   const assets: ResolvedDesignAssetItem[] = [];
   const ddrMap = new Map<string, ResolvedDdrItem>();
   const sources: DesignSystemSourceMeta[] = [];
@@ -364,6 +369,15 @@ export async function resolveWorkspaceDesignSystem(options: {
       ...(layer.sourceVersion !== undefined ? { sourceVersion: layer.sourceVersion } : {}),
     };
 
+    const layerPrinciples =
+      snap.principles && snap.principles.length > 0
+        ? snap.principles
+        : deriveSnapshotPrinciples(snap.manifest, snap.foundation);
+    for (const principle of layerPrinciples) {
+      const pKey = principle.id ?? `${layer.sourceId}:${principle.title}`;
+      principleMap.set(pKey, { ...principle, ...provenance });
+    }
+
     for (const asset of snap.assets) {
       assets.push({ ...asset, ...provenance });
       if (!collectionMap.has(asset.collectionId)) {
@@ -404,6 +418,7 @@ export async function resolveWorkspaceDesignSystem(options: {
     return a.id.localeCompare(b.id);
   });
 
+  const mergedPrinciples = Array.from(principleMap.values());
   const primarySource = sources[0];
   const snapshot: DesignSystemSnapshot = {
     manifest: {
@@ -415,9 +430,25 @@ export async function resolveWorkspaceDesignSystem(options: {
           : (primarySource?.label ?? "Local Design System"),
       description: "Merged effective DesignSystem resolved for workspace.",
       createdAt: new Date(0).toISOString(),
+      ...(mergedPrinciples.length > 0
+        ? {
+            principles: mergedPrinciples.map(({ id, title, rule, avoid }) => ({
+              ...(id ? { id } : {}),
+              title,
+              rule,
+              ...(avoid ? { avoid } : {}),
+            })),
+          }
+        : {}),
       collections: mergedCollections,
     },
     collections: mergedCollections,
+    principles: mergedPrinciples.map(({ id, title, rule, avoid }) => ({
+      ...(id ? { id } : {}),
+      title,
+      rule,
+      ...(avoid ? { avoid } : {}),
+    })),
     foundation: mergedFoundation ?? DEFAULT_DESIGN_SYSTEM_FOUNDATION,
     ...(mergedPerceptual ? { perceptual: mergedPerceptual } : {}),
     tokens: mergedTokens as DtcgTokenGroup,
@@ -434,6 +465,7 @@ export async function resolveWorkspaceDesignSystem(options: {
     missingUpstreams,
     sources,
     collections: mergedCollections,
+    principles: mergedPrinciples,
     snapshot,
     assets,
     tokenSources,

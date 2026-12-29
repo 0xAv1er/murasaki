@@ -816,6 +816,81 @@ export function createMurasakiMcpServer(options: CreateMurasakiMcpServerOptions 
     },
   );
 
+  // 12b. Read-only exact fetch of a single Design System asset or token
+  server.registerTool(
+    "murasaki_ds_get",
+    {
+      description:
+        "Fetch a single Design System asset (full contract, usage boundaries, props, source/preview paths) or token (raw/resolved value and override provenance) by exact id. Pair with murasaki_ds_query for low-token two-step lookup.",
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: {
+        workspaceId: z.string().min(1),
+        kind: z.enum(["asset", "token"]),
+        id: z.string().min(1),
+        appId: z.string().min(1).optional(),
+        dsId: z.string().min(1).optional(),
+        collectionId: z.string().min(1).optional(),
+      },
+    },
+    async (args) => {
+      try {
+        await workspaceService.requireWorkspaceEntry(args.workspaceId);
+        const result = await dsRegistry.getDesignSystemItem({
+          workspaceId: args.workspaceId,
+          appId: args.appId,
+          dsId: args.dsId,
+          kind: args.kind,
+          id: args.id,
+          collectionId: args.collectionId,
+        });
+        return okResult({ ok: true, ...result });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  // 12c. Deterministic validation of workspace local Design System(s)
+  server.registerTool(
+    "murasaki_ds_validate",
+    {
+      description:
+        "Deterministically validate local Design System directories in a Workspace (ds.json, tokens.dtcg.json alias integrity, declared collections, asset.json schemas, and index.tsx/preview.tsx file existence).",
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: {
+        workspaceId: z.string().min(1),
+        dsId: z.string().min(1).optional(),
+      },
+    },
+    async (args) => {
+      try {
+        await workspaceService.requireWorkspaceEntry(args.workspaceId);
+        const validation = await dsRegistry.validateWorkspaceDesignSystems({
+          workspaceId: args.workspaceId,
+          dsId: args.dsId,
+        });
+        return okResult({
+          ok: true,
+          valid: validation.valid,
+          dsCount: validation.results.length,
+          results: validation.results,
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
   // 13. Publish an immutable SemVer Design System snapshot to global Registry (ALWAYS inline-confirmed)
   server.registerTool(
     "murasaki_ds_publish",

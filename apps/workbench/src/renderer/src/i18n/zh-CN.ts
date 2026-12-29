@@ -470,7 +470,7 @@ export const zhCN: Record<TranslationKey, string> = {
   "acp.placeholderNoWorkspace": "请先打开一个项目或设计体系…",
   "acp.placeholderReadOnly": "问问当前设计现状，或告诉我你想怎么改…",
   "acp.draftEmptyDesc":
-    "点击或 Shift+点击画布上的元素附带上下文，或直接告诉我你想新增的页面、状态与交互细节。",
+    "在画布检视模式下点击元素添加到会话或评论，或直接告诉我你想新增的页面、状态与交互细节。",
   "acp.starter1": "帮我在画布里补全编辑抽屉的「校验出错」和「提交成功」两种状态页面",
   "acp.starter2": "对照当前设计体系，帮我检查当前画布里有哪些颜色、间距或组件用法不太统一",
   "acp.starter3": "帮我调整选中区域的间距和视觉主次，让重点信息更突出",
@@ -559,7 +559,7 @@ export const zhCN: Record<TranslationKey, string> = {
   "acp.cmdAuditDesc": "运行页面体检与独立设计总监审阅，检查底线、质感与体系契合度",
   "acp.slashHeadingActions": "快捷指令",
   "acp.slashHeadingSkills": "设计技能",
-  "acp.composerHint": "输入 / 调用指令，Shift+点击画布元素附带上下文",
+  "acp.composerHint": "输入 / 调用指令，在画布检视元素可添加到会话或评论",
   "acp.refDirTooltip": "本地只读参考目录",
   "acp.refDirTriggerEmpty": "参考目录",
   "acp.refDirSearchPlaceholder": "搜索文件夹…",

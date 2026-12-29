@@ -162,7 +162,7 @@ describe("Unified Murasaki MCP Server (single Workspace contract, 15 tools)", ()
     };
   }
 
-  it("TC-18: exposes all 15 tools with unified workspaceId inputSchema and zero legacy field names", async () => {
+  it("TC-18: exposes all 17 tools with unified workspaceId inputSchema and zero legacy field names", async () => {
     const ctx = await setupConnectedMcp();
     try {
       const { tools } = await ctx.client.listTools();
@@ -174,8 +174,10 @@ describe("Unified Murasaki MCP Server (single Workspace contract, 15 tools)", ()
         "murasaki_ask_user",
         "murasaki_check_page",
         "murasaki_commit",
+        "murasaki_ds_get",
         "murasaki_ds_publish",
         "murasaki_ds_query",
+        "murasaki_ds_validate",
         "murasaki_inspect",
         "murasaki_plan",
         "murasaki_timeline",
@@ -184,7 +186,7 @@ describe("Unified Murasaki MCP Server (single Workspace contract, 15 tools)", ()
         "preview_interact",
         "preview_screenshot",
       ]);
-      expect(names).toHaveLength(15);
+      expect(names).toHaveLength(17);
       expect(names.some((n) => /draft|merge|git|governance|audit/i.test(n))).toBe(false);
 
       for (const tool of tools) {
@@ -590,6 +592,33 @@ describe("Unified Murasaki MCP Server (single Workspace contract, 15 tools)", ()
       expect(hero?.spec?.slots).toHaveLength(2);
       expect(hero?.spec?.triggers).toEqual(["scroll", "hover"]);
       expect(hero?.spec?.components).toEqual(["btn", "badge"]);
+
+      // Exact single-item fetch via murasaki_ds_get
+      const getAssetRes = await client.callTool({
+        name: "murasaki_ds_get",
+        arguments: {
+          workspaceId: "ws-query",
+          kind: "asset",
+          id: "bar-chart",
+          collectionId: "charts",
+        },
+      });
+      expect(getAssetRes.isError).not.toBe(true);
+      const getAssetJson = toolPayload<{ found: boolean; id: string; asset?: { name: string } }>(
+        getAssetRes,
+      );
+      expect(getAssetJson.found).toBe(true);
+      expect(getAssetJson.asset?.name).toBe("Bar Chart");
+
+      // Deterministic DS validation via murasaki_ds_validate
+      const validateRes = await client.callTool({
+        name: "murasaki_ds_validate",
+        arguments: { workspaceId: "ws-query" },
+      });
+      expect(validateRes.isError).not.toBe(true);
+      const validateJson = toolPayload<{ valid: boolean; dsCount: number }>(validateRes);
+      expect(validateJson.valid).toBe(true);
+      expect(validateJson.dsCount).toBeGreaterThanOrEqual(1);
     } finally {
       await client.close();
       await server.close();

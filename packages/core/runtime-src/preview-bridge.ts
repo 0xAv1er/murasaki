@@ -1265,7 +1265,7 @@ if (typeof window !== "undefined" && !window.__murasakiBridgeInstalled) {
 
       const payload: ElementPayload = {
         ...inspectDomElement(target),
-        append: Boolean(event.shiftKey || event.metaKey || event.ctrlKey),
+        append: false,
       };
       if (!payload.append) {
         selectedSelectors = [payload.selector];

@@ -1,4 +1,8 @@
-import { type DesignSystemSnapshot, flattenDtcgTokens } from "../schemas/design-system.js";
+import {
+  deriveSnapshotPrinciples,
+  type DesignSystemSnapshot,
+  flattenDtcgTokens,
+} from "../schemas/design-system.js";
 
 function toCssVarName(tokenPath: string): string {
   return `--${tokenPath
@@ -29,14 +33,12 @@ export function compileDesignSystemLlmsTxt(snapshot: DesignSystemSnapshot): stri
     '- For cross-page navigation, use `useRouter()` or `<Link to="frame-id" />` from `@murasaki/runtime`.',
     "- Author replayable AI walkthroughs in `flows.json` using `startFrameId` + `window.__MURASAKI_AGENT__` actions.",
     "",
-    "## Foundation",
-    `- Shell: ${snapshot.foundation.layoutFramework.shell} (${snapshot.foundation.layoutFramework.gridColumns} cols, density: ${snapshot.foundation.layoutFramework.density})`,
-    `- Header pattern: ${snapshot.foundation.layoutFramework.headerPattern}`,
-    `- Tone of voice: ${snapshot.foundation.toneOfVoice}`,
-    ...snapshot.foundation.principles.map((p) =>
-      typeof p === "string"
-        ? `- Principle: ${p}`
-        : `- Principle (P${p.priority} · ${p.title}): ${p.statement}`,
+    "## Principles",
+    ...(snapshot.principles && snapshot.principles.length > 0
+      ? snapshot.principles
+      : deriveSnapshotPrinciples(snapshot.manifest, snapshot.foundation)
+    ).map((p) =>
+      `- **${p.title}**: ${p.rule}${p.avoid ? ` (Avoid: ${p.avoid})` : ""}`,
     ),
     "",
   ];

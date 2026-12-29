@@ -1,9 +1,8 @@
 import type { CanvasPageKind } from "../../../../shared/ipc-types";
 
-export type DsLanguageSection = "overview" | "colors" | "typography" | "spacing" | "motion";
+export type DsLanguageSection = "colors" | "typography" | "spacing" | "motion";
 
 export const DS_LANGUAGE_SECTIONS: DsLanguageSection[] = [
-  "overview",
   "colors",
   "typography",
   "spacing",
@@ -11,7 +10,6 @@ export const DS_LANGUAGE_SECTIONS: DsLanguageSection[] = [
 ];
 
 export const DS_LANGUAGE_SECTION_LABELS: Record<DsLanguageSection, string> = {
-  overview: "概览",
   colors: "色彩",
   typography: "排版与图标",
   spacing: "间距与形态",
@@ -142,8 +140,7 @@ export interface CanvasBootPageResolution {
 /**
  * Resolve initial page / empty state for the canvas view:
  * - explicit canvas pages exist -> normal behavior
- * - no explicit pages but DS pages exist -> auto-select first DS overview (or first DS page)
- * - neither exists -> empty canvas state
+ * - no explicit pages -> empty canvas state (Design System lives in its own top-level view)
  */
 export function resolveCanvasBootPage(input: {
   explicitPageCount: number;
@@ -152,17 +149,7 @@ export function resolveCanvasBootPage(input: {
   if (input.explicitPageCount > 0) {
     return { isEmptyCanvas: false, fallbackPageId: null };
   }
-  const dsPages = input.pages.filter(isCanvasDsPage);
-  if (dsPages.length === 0) {
-    return { isEmptyCanvas: true, fallbackPageId: null };
-  }
-  const overviewPage = dsPages.find(
-    (page) => parseDsLanguagePageId(page.id)?.section === "overview",
-  );
-  return {
-    isEmptyCanvas: false,
-    fallbackPageId: (overviewPage ?? dsPages[0])?.id ?? null,
-  };
+  return { isEmptyCanvas: true, fallbackPageId: null };
 }
 
 export const DS_GROUP_BODY_INDENT_CLASS =

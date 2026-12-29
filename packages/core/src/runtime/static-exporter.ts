@@ -201,8 +201,10 @@ export async function exportStaticHtmlBundle(options: {
   const upstreamCodeAbs: string[] = [];
   if (resolvedDs) {
     for (const up of resolvedDs.upstreams) {
-      const files = await collectFiles(up.rootDir, path.join(up.rootDir, "code"), SOURCE_CODE_RE);
-      for (const f of files) upstreamCodeAbs.push(path.join(up.rootDir, f));
+      for (const relDir of ["code", "collections"]) {
+        const files = await collectFiles(up.rootDir, path.join(up.rootDir, relDir), SOURCE_CODE_RE);
+        for (const f of files) upstreamCodeAbs.push(path.join(up.rootDir, f));
+      }
     }
   }
   const [codeTexts, cssParts] = await Promise.all([

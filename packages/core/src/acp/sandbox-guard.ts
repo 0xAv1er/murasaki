@@ -54,6 +54,9 @@ function isInsideRoot(rootDir: string, candidatePath: string): boolean {
   return firstSegment !== ".git" && firstSegment !== ".murasaki";
 }
 
+const PATH_PARAM_KEY_RE =
+  /^(?:path|file|filePath|file_path|targetFile|target_file|targetPath|target_path|cwd|dir|directory|dest|destination|destPath|destinationPath)$/i;
+
 function collectCandidatePaths(rawInput: unknown, out: string[] = []): string[] {
   if (!rawInput || typeof rawInput !== "object") return out;
   if (Array.isArray(rawInput)) {
@@ -62,12 +65,7 @@ function collectCandidatePaths(rawInput: unknown, out: string[] = []): string[] 
   }
   const rec = rawInput as Record<string, unknown>;
   for (const [k, v] of Object.entries(rec)) {
-    if (
-      typeof v === "string" &&
-      /^(?:path|file|filePath|file_path|target|targetFile|target_file|cwd|dir|directory|dest|destination)$/i.test(
-        k,
-      )
-    ) {
+    if (typeof v === "string" && PATH_PARAM_KEY_RE.test(k)) {
       out.push(v);
     } else if (v && typeof v === "object") {
       collectCandidatePaths(v, out);

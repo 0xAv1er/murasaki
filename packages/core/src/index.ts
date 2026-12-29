@@ -115,6 +115,7 @@ export {
   type ProvenanceTag,
   type ResolvedDdrItem,
   type ResolvedDesignAssetItem,
+  type ResolvedDesignPrincipleItem,
   type ResolvedTokenSourceInfo,
   type ResolvedWorkspaceDesignSystem,
   readRegistrySnapshot,
@@ -129,7 +130,12 @@ export {
   resolveDtcgTokens,
   type TokenExportFormat,
 } from "./design-system/token-exporter.js";
-export { type ValidationResult, validateDesignSystemDir } from "./design-system/validator.js";
+export {
+  type ValidationResult,
+  validateDesignSystemDir,
+  validateWorkspaceDesignSystems,
+  type WorkspaceDsValidationItem,
+} from "./design-system/validator.js";
 export {
   DesignSystemNotFoundError,
   DesignSystemValidationError,
@@ -269,12 +275,15 @@ export {
   DdrStatusSchema,
   DEFAULT_DESIGN_COLLECTIONS,
   DEFAULT_DESIGN_SYSTEM_FOUNDATION,
+  deriveSnapshotPrinciples,
   type DesignAsset,
   DesignAssetSchema,
   type DesignCollection,
   DesignCollectionSchema,
   type DesignDials,
   DesignDialsSchema,
+  type DesignPrinciple,
+  DesignPrincipleSchema,
   DesignSystemIdSchema,
   type DesignSystemManifest,
   DesignSystemManifestSchema,

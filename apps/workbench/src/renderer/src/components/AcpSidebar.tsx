@@ -14,7 +14,7 @@ import {
   SquareIcon,
   Trash2Icon,
 } from "lucide-react";
-import { type ClipboardEvent, type DragEvent, useMemo, useRef, useState } from "react";
+import { type ClipboardEvent, type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AgentHarnessPicker } from "@/components/AgentHarnessPicker";
 import { AgentPlanCard } from "@/components/AgentPlanCard";
@@ -135,6 +135,20 @@ export function AcpSidebar({ width }: AcpSidebarProps) {
       textareaRef.current?.focus();
     });
   };
+
+  useEffect(() => {
+    const onAppendDraft = (event: Event) => {
+      const detail = (event as CustomEvent<{ text?: string }>).detail;
+      const snippet = detail?.text?.trim();
+      if (!snippet) return;
+      setPromptInput((prev) => (prev.trim() ? `${prev.trimEnd()} ${snippet} ` : `${snippet} `));
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+      });
+    };
+    window.addEventListener("murasaki:append-chat-draft", onAppendDraft);
+    return () => window.removeEventListener("murasaki:append-chat-draft", onAppendDraft);
+  }, []);
 
   const starterPrompts = [t("acp.starter1"), t("acp.starter2"), t("acp.starter3")];
 

@@ -111,7 +111,81 @@ export const CanvasNoteSchema = z.object({
 
 export type CanvasNote = z.infer<typeof CanvasNoteSchema>;
 
-export const CanvasDocumentSchema = z.object({
+function normalizeCanvasDocumentInput(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const doc = raw as Record<string, unknown>;
+  const frames =
+    doc.frames && typeof doc.frames === "object" && !Array.isArray(doc.frames)
+      ? (doc.frames as Record<string, Record<string, unknown>>)
+      : {};
+  const pages = Array.isArray(doc.pages) ? (doc.pages as Array<Record<string, unknown>>) : [];
+  const defaultPageId =
+    (typeof doc.activePage === "string" && doc.activePage.trim()) ||
+    (typeof pages[0]?.id === "string" && pages[0].id.trim()) ||
+    undefined;
+
+  const groupPageFromPages = new Map<string, string>();
+  for (const p of pages) {
+    const pid = typeof p?.id === "string" ? p.id.trim() : "";
+    if (!pid || !Array.isArray(p?.groups)) continue;
+    for (const gid of p.groups) {
+      if (typeof gid === "string" && gid.trim() && !groupPageFromPages.has(gid)) {
+        groupPageFromPages.set(gid, pid);
+      }
+    }
+  }
+
+  let nextGroups = doc.groups;
+  if (doc.groups && typeof doc.groups === "object" && !Array.isArray(doc.groups)) {
+    const rawGroups = doc.groups as Record<string, unknown>;
+    const patched: Record<string, unknown> = {};
+    for (const [gid, gVal] of Object.entries(rawGroups)) {
+      if (!gVal || typeof gVal !== "object" || Array.isArray(gVal)) {
+        patched[gid] = gVal;
+        continue;
+      }
+      const g = gVal as Record<string, unknown>;
+      if (typeof g.page === "string" && g.page.trim()) {
+        patched[gid] = g;
+        continue;
+      }
+      const memberFrames = Array.isArray(g.frames) ? g.frames : [];
+      let inferredPage = groupPageFromPages.get(gid);
+      if (!inferredPage) {
+        for (const fid of memberFrames) {
+          const fp = typeof fid === "string" ? frames[fid]?.page : undefined;
+          if (typeof fp === "string" && fp.trim()) {
+            inferredPage = fp.trim();
+            break;
+          }
+        }
+      }
+      inferredPage = inferredPage ?? defaultPageId;
+      patched[gid] = inferredPage ? { ...g, page: inferredPage } : g;
+    }
+    nextGroups = patched;
+  }
+
+  let nextEdges = doc.edges;
+  if (Array.isArray(doc.edges)) {
+    nextEdges = doc.edges.map((eVal) => {
+      if (!eVal || typeof eVal !== "object" || Array.isArray(eVal)) return eVal;
+      const e = eVal as Record<string, unknown>;
+      if (typeof e.page === "string" && e.page.trim()) return e;
+      const fromPage = typeof e.from === "string" ? frames[e.from]?.page : undefined;
+      const toPage = typeof e.to === "string" ? frames[e.to]?.page : undefined;
+      const inferred =
+        (typeof fromPage === "string" && fromPage.trim()) ||
+        (typeof toPage === "string" && toPage.trim()) ||
+        defaultPageId;
+      return inferred ? { ...e, page: inferred } : e;
+    });
+  }
+
+  return { ...doc, groups: nextGroups, edges: nextEdges };
+}
+
+const CanvasDocumentRawSchema = z.object({
   schemaVersion: z.literal("1").default("1"),
   activePage: z.string().min(1).optional(),
   pages: z.array(CanvasPageSchema).default([]),
@@ -120,6 +194,11 @@ export const CanvasDocumentSchema = z.object({
   edges: z.array(CanvasEdgeSchema).default([]),
   notes: z.record(z.string(), CanvasNoteSchema).default({}),
 });
+
+export const CanvasDocumentSchema = z.preprocess(
+  normalizeCanvasDocumentInput,
+  CanvasDocumentRawSchema,
+);
 
 export type CanvasDocument = z.infer<typeof CanvasDocumentSchema>;
 

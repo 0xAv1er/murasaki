@@ -11,12 +11,9 @@ Use this skill ONLY after Human UAT has passed. Its job is to ensure every itera
 
 ### 1. Review What Emerged This Round
 Inspect `murasaki_check_page` (`{ workspaceId }`, reading `delta.unregisteredComponents` and `delta.changedPages`), `murasaki_inspect` (`{ workspaceId, kind: "workspace" }`), and `murasaki_ds_query` (`{ workspaceId, ... }`) to list every candidate asset created or refined in this iteration:
-- New or refined **Functional Components** under `collections/components/` (with `specimen`, `props`, `usage.whenToUse` / `whenNotToUse` / `instead`)
-- **Business Patterns** under `collections/patterns/` (with `specimen`, `slots`, `triggers`, `components`, `usage`)
-- Refined **Perceptual Patterns** in `foundation/perceptual.json` (color ratios, density tiers, iconography, focus, layers, motion specs, signature moments, anti-patterns)
-- Reusable **Motion** primitives in `collections/motions/` (`duration`, `easing`, `reducedMotion`, `specimen`)
-- New **Shared Language** terms or design conventions in `shared-language/`
-- High-craft screens worthy of becoming **Exemplars** under `collections/exemplars/` (with `specimen`, `patterns`, `components`, `usage`)
+- New or refined **Design Assets** under `design-systems/<dsId>/collections/<collectionId>/<assetId>/` — each asset lives in its own directory containing `asset.json` (fixed `DesignAssetSchema`: `usage.whenToUse` / `whenNotToUse` / `instead`, `props`, `slots`, `keyboard`, `a11y`, `motion`, `responsive`, `related`), `index.tsx` (self-contained reusable component source), and `preview.tsx` (embedded live specimen). Every `<collectionId>` directory must be explicitly declared in `ds.json#collections`.
+  - **Component-library hygiene**: Put the actual reusable component code in `index.tsx` (using CSS tokens / `dark:` classes, never reaching back into `apps/` via `../../../apps/...`). In `preview.tsx`, render the component and its variants/states directly with a **transparent background**—never add an outer container background color, fake card box, or fixed `minHeight` canvas wrapper; the host stage owns centering, padding, and light/dark backdrop toggling.
+- Refined **Design Principles** in `ds.json#principles` (`{ id, title, rule, avoid }`) and W3C DTCG variables in root `tokens.dtcg.json` (zero `.md` files in the Design System directory).
 
 ### 2. Filter by the Rule of Two/Three (*Design Systems*, Ch. 10.4.2)
 - **Promote into the Design System**: Clearly general primitives, or local experiments that are now reused across 2+ pages/contexts (verify with the Change Test: *"If I change A, should B change too?"*).
@@ -24,7 +21,7 @@ Inspect `murasaki_check_page` (`{ workspaceId }`, reading `delta.unregisteredCom
 
 ### 3. Confirm & Write Directly (Gate 4)
 - Present the concise distillation list to the user (using `murasaki_ask_user` with `{ workspaceId }` when there are multiple candidates to pick from).
-- Write the user-confirmed assets directly into `design-systems/<dsId>/` inside the workspace and clean up any temporary comparison frames if no longer needed.
+- Write the user-confirmed assets directly into `design-systems/<dsId>/` inside the workspace, run `murasaki_ds_validate` (`{ workspaceId }`) to confirm zero schema/path/alias issues, and clean up any temporary comparison frames if no longer needed.
 
 ### 4. Finalize via `murasaki_commit` & Optional `murasaki_ds_publish` (Mandatory Inline Confirmation)
 - Call `murasaki_commit` with structured fields:

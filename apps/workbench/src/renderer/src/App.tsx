@@ -1,7 +1,9 @@
 import {
   AlertCircleIcon,
   ArrowLeftIcon,
+  BookOpenIcon,
   BoxIcon,
+  LayersIcon,
   PanelLeftIcon,
   SettingsIcon,
   SlidersHorizontalIcon,
@@ -34,6 +36,7 @@ import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { applyThemePreference, useWorkbenchStore } from "@/store/workbench-store";
 import { CanvasPreviewView } from "@/views/CanvasPreviewView";
+import { DesignSystemView } from "@/views/DesignSystemView";
 import { SettingsView } from "@/views/SettingsView";
 import { StudioHomeView } from "@/views/StudioHomeView";
 import { WorkspaceSettingsView } from "@/views/WorkspaceSettingsView";
@@ -158,10 +161,10 @@ export function App() {
     };
   }, [bootstrapAll, handleAcpEvent, handleTimelineChangedEvent]);
 
-  // Single main-process WorkspaceWatcher subscription for active workspace
+  // Single main-process WorkspaceWatcher subscription for active workspace (both Canvas & Design System views)
   useEffect(() => {
     if (typeof window.murasaki.workspace?.watchStart !== "function") return;
-    if (activeTab !== "canvas" || !activeWorkspaceId) return;
+    if (activeTab === "home" || !activeWorkspaceId) return;
     const workspaceId = activeWorkspaceId;
     void window.murasaki.workspace.watchStart(workspaceId);
     return () => {
@@ -246,8 +249,16 @@ export function App() {
   const workspaceTitle =
     workspaceInspection?.manifest.name ?? activeWorkspace?.name ?? t("nav.noProject");
 
-  const viewTitleLabel = activeTab === "canvas" ? t("nav.canvas") : t("nav.review");
+  const viewTitleLabel =
+    activeTab === "canvas"
+      ? t("nav.canvas")
+      : activeTab === "design-system"
+        ? "设计体系"
+        : t("nav.review");
   const missingUpstreams = workspaceResolvedDs?.missingUpstreams ?? [];
+  const dsBadgeCount =
+    (workspaceResolvedDs?.assets.length ?? 0) +
+    Object.keys(workspaceResolvedDs?.tokenSources ?? {}).length;
   const releasedSystems = registryDesignSystems.filter((ds) => Boolean(ds.latestVersion));
 
   return (
@@ -327,6 +338,48 @@ export function App() {
                 <div className="flex h-7 max-w-80 items-center gap-1.5 rounded-md px-2 text-[13px]">
                   <BoxIcon className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="truncate font-medium text-foreground">{workspaceTitle}</span>
+                </div>
+
+                <div
+                  role="tablist"
+                  aria-label="工作区视图切换"
+                  className="ml-2 flex h-7 items-center rounded-lg border border-border/70 bg-muted/40 p-0.5 text-[12px]"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === "canvas"}
+                    onClick={() => setActiveTab("canvas")}
+                    className={cn(
+                      "flex h-6 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors",
+                      activeTab === "canvas"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <LayersIcon className="size-3.5 shrink-0" />
+                    <span>画布</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === "design-system"}
+                    onClick={() => setActiveTab("design-system")}
+                    className={cn(
+                      "flex h-6 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors",
+                      activeTab === "design-system"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <BookOpenIcon className="size-3.5 shrink-0" />
+                    <span>设计体系</span>
+                    {dsBadgeCount > 0 && (
+                      <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                        {workspaceResolvedDs?.assets.length ?? 0}
+                      </span>
+                    )}
+                  </button>
                 </div>
               </>
             )}
@@ -488,7 +541,7 @@ export function App() {
                   resetKey={`${activeWorkspaceId ?? ""}:${activeTab}`}
                   title={t("errorBoundary.viewTitle", { view: viewTitleLabel })}
                 >
-                  <CanvasPreviewView />
+                  {activeTab === "design-system" ? <DesignSystemView /> : <CanvasPreviewView />}
                 </ErrorBoundary>
               </main>
             </>

@@ -486,7 +486,7 @@ export const en = {
   "acp.placeholderNoWorkspace": "Open a Project or Design System first…",
   "acp.placeholderReadOnly": "Ask about the Official version, or describe what you want to change…",
   "acp.draftEmptyDesc":
-    "Click or Shift+Click elements on the canvas to attach context, or describe the next page, state, or design refinement.",
+    "Inspect elements on the canvas to add them to chat or leave comments, or describe the next page, state, or design refinement.",
   "acp.starter1": "Add validation-error and submit-success states to the edit drawer on the canvas",
   "acp.starter2": "Check this Draft against our Design System tokens, components, and agreements",
   "acp.starter3": "Refine the selected element's spacing and visual hierarchy cleanly",
@@ -576,7 +576,7 @@ export const en = {
   "acp.cmdAuditDesc": "Run page health check and independent design review against principles & DS",
   "acp.slashHeadingActions": "Actions",
   "acp.slashHeadingSkills": "Design Skills",
-  "acp.composerHint": "Type / for commands · Shift+click canvas elements to attach",
+  "acp.composerHint": "Type / for commands · Inspect canvas elements to attach or comment",
   "acp.refDirTooltip": "Read-only local reference folder",
   "acp.refDirTriggerEmpty": "Reference folder",
   "acp.refDirSearchPlaceholder": "Search folders…",

@@ -42,7 +42,16 @@ import type {
 } from "../../../shared/ipc-types.js";
 import { applyLocalePreference, getInitialLocale } from "../i18n/core";
 
-export type WorkbenchTab = "home" | "canvas";
+export type WorkbenchTab = "home" | "canvas" | "design-system";
+export type DsLanguageTabSection =
+  | "principles"
+  | "colors"
+  | "typography"
+  | "spacing"
+  | "motion";
+export type DsViewTarget =
+  | { kind: "language"; section: DsLanguageTabSection }
+  | { kind: "asset"; sourceId: string; collectionId: string; assetId: string };
 export type HomeSection = "overview" | "trash";
 export type CanvasViewport = "desktop" | "narrow" | "fit";
 export type CanvasTool = "interact" | "hand" | "inspect" | "comment";
@@ -128,6 +137,8 @@ export interface WorkbenchState {
   errorMessage: string | null;
   statusBanner: string | null;
   activeTab: WorkbenchTab;
+  dsActiveView: DsViewTarget;
+  dsSourceFilter: "merged" | string;
   homeSection: HomeSection;
   sidebarOpen: boolean;
   rightDrawer: RightDrawerMode;
@@ -188,6 +199,8 @@ export interface WorkbenchState {
 
   clearMessages: () => void;
   setActiveTab: (tab: WorkbenchTab) => void;
+  setDsActiveView: (target: DsViewTarget) => void;
+  setDsSourceFilter: (filter: "merged" | string) => void;
   setHomeSection: (section: HomeSection) => void;
   setSidebarOpen: (open: boolean) => void;
   setRightDrawer: (mode: RightDrawerMode) => void;

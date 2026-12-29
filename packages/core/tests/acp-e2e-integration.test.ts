@@ -453,6 +453,46 @@ describe("Seam 2: ACP Stdio Client, Linear Workspace, Permissions, Context Injec
     );
     expect(relativeAllowed).toEqual({ action: "allow" });
 
+    // `edit_file` Target / Edits[].Target holds search text (not a filesystem path),
+    // even when snippets begin with `/` (JSDoc comments) or contain `../` relative imports.
+    const editWithSlashTargetAllowed = evaluateToolPermissionGuard(
+      {
+        title: "File apps/main/src/pages/Home.tsx",
+        kind: "edit",
+        rawInput: {
+          Path: path.join(wsDir, "apps", "main", "src", "pages", "Home.tsx"),
+          Edits: [
+            {
+              Target: "/**\n * Neutral Monochrome Theme\n */\nexport const x = 1;",
+              Replacement: "/** Updated */\nexport const x = 2;",
+            },
+            {
+              Target: 'import { foo } from "../../../../../outside/foo";',
+              Replacement: 'import { foo } from "./foo";',
+            },
+          ],
+        },
+      },
+      policy,
+      wsDir,
+    );
+    expect(editWithSlashTargetAllowed).toEqual({ action: "allow" });
+
+    const singleEditWithSlashTargetAllowed = evaluateToolPermissionGuard(
+      {
+        title: "edit_file",
+        kind: "edit",
+        rawInput: {
+          Path: path.join(wsDir, "apps", "main", "src", "pages", "Home.tsx"),
+          Target: "// leading slash comment",
+          Replacement: "// updated comment",
+        },
+      },
+      policy,
+      wsDir,
+    );
+    expect(singleEditWithSlashTargetAllowed).toEqual({ action: "allow" });
+
     // Symlink escape pointing outside the workspace is denied after realpath canonicalization
     for (const target of ["evil-link/hack.txt", path.join(wsDir, "evil-link", "hack.txt")]) {
       const symlinkDecision = evaluateToolPermissionGuard(

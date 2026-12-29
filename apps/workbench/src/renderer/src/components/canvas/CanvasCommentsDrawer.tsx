@@ -1,5 +1,6 @@
 import {
   CheckIcon,
+  CornerDownLeftIcon,
   EyeIcon,
   EyeOffIcon,
   MessageSquareIcon,
@@ -8,18 +9,17 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import type { ChangeEvent } from "react";
+import { useState } from "react";
 import { AttachmentMediaGallery } from "@/components/AttachmentMediaGallery";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { DesignComment } from "../../../../shared/ipc-types";
 import { commentPinColorClass } from "./canvas-geometry";
+import { CommentComposer, type CommentDraftAttachment } from "./CommentComposer";
 
 export interface CanvasCommentsDrawerProps {
   embedded?: boolean;
@@ -30,15 +30,11 @@ export interface CanvasCommentsDrawerProps {
   onToggleShowClosed: () => void;
   onClose: () => void;
   selectedElementsCount: number;
-  commentText: string;
-  onCommentTextChange: (value: string) => void;
-  attachment: { label: string; dataUrl?: string; mimeType?: string } | null;
-  onClearAttachment: () => void;
-  onFileAttach: (event: ChangeEvent<HTMLInputElement>) => void;
-  onSubmitDrawerComment: () => Promise<void>;
+  onSubmitDrawerComment: (body: string, attachments: CommentDraftAttachment[]) => Promise<void>;
   checkedCommentIds: string[];
   activeCommentId: string | null;
   onToggleCommentChecked: (commentId: string) => void;
+  onSetCheckedCommentIds: (commentIds: string[]) => void;
   onSelectComment: (commentId: string) => void;
   onRunEditComment: (prompt: string, commentId: string) => void;
   onToggleCommentStatus: (comment: DesignComment) => Promise<void>;
@@ -49,9 +45,11 @@ export interface CanvasCommentsDrawerProps {
   onEditingCommentBodyChange: (body: string) => void;
   onCancelEditComment: () => void;
   onSaveEditComment: (commentId: string, body: string) => Promise<void>;
-  replyDraftByCommentId: Record<string, string>;
-  onReplyDraftChange: (commentId: string, value: string) => void;
-  onReplySubmit: (commentId: string, body: string) => void;
+  onReplySubmit: (
+    commentId: string,
+    body: string,
+    attachments: CommentDraftAttachment[],
+  ) => void | Promise<void>;
   onFocusChat: () => void;
 }
 
@@ -64,15 +62,11 @@ export function CanvasCommentsDrawer({
   onToggleShowClosed,
   onClose,
   selectedElementsCount,
-  commentText,
-  onCommentTextChange,
-  attachment,
-  onClearAttachment,
-  onFileAttach,
   onSubmitDrawerComment,
   checkedCommentIds,
   activeCommentId,
   onToggleCommentChecked,
+  onSetCheckedCommentIds,
   onSelectComment,
   onRunEditComment,
   onToggleCommentStatus,
@@ -83,12 +77,22 @@ export function CanvasCommentsDrawer({
   onEditingCommentBodyChange,
   onCancelEditComment,
   onSaveEditComment,
-  replyDraftByCommentId,
-  onReplyDraftChange,
   onReplySubmit,
   onFocusChat,
 }: CanvasCommentsDrawerProps) {
   const { t } = useI18n();
+  const [replyingCommentId, setReplyingCommentId] = useState<string | null>(null);
+  const visibleIds = visibleDrawerComments.map((c) => c.id);
+  const allVisibleChecked =
+    visibleIds.length > 0 && visibleIds.every((id) => checkedCommentIds.includes(id));
+  const handleToggleSelectAll = () => {
+    if (visibleIds.length === 0) return;
+    if (allVisibleChecked) {
+      onSetCheckedCommentIds(checkedCommentIds.filter((id) => !visibleIds.includes(id)));
+    } else {
+      onSetCheckedCommentIds(Array.from(new Set([...checkedCommentIds, ...visibleIds])));
+    }
+  };
 
   const inner = (
     <>
@@ -130,99 +134,72 @@ export function CanvasCommentsDrawer({
           </div>
         </div>
       ) : (
-        <div className="flex shrink-0 items-center gap-3 border-b border-border/50 px-3.5 py-2 text-xs">
-          <button
-            type="button"
-            onClick={() => {
-              if (showClosedComments) onToggleShowClosed();
-            }}
-            className={cn(
-              "transition-colors",
-              !showClosedComments
-                ? "font-medium text-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            未解决 {activeComments.length}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (!showClosedComments) onToggleShowClosed();
-            }}
-            className={cn(
-              "transition-colors",
-              showClosedComments
-                ? "font-medium text-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            全部 {activeComments.length + closedComments.length}
-          </button>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3.5 py-2 text-xs">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                if (showClosedComments) onToggleShowClosed();
+              }}
+              className={cn(
+                "transition-colors",
+                !showClosedComments
+                  ? "font-medium text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              未解决 {activeComments.length}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!showClosedComments) onToggleShowClosed();
+              }}
+              className={cn(
+                "transition-colors",
+                showClosedComments
+                  ? "font-medium text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              全部 {activeComments.length + closedComments.length}
+            </button>
+          </div>
+          {visibleDrawerComments.length > 0 && (
+            <button
+              type="button"
+              onClick={handleToggleSelectAll}
+              className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <Checkbox
+                checked={allVisibleChecked}
+                onCheckedChange={handleToggleSelectAll}
+                onClick={(e) => e.stopPropagation()}
+                className="size-3.5"
+                aria-label={allVisibleChecked ? "取消全选" : "全选"}
+              />
+              <span>{allVisibleChecked ? "取消全选" : "全选"}</span>
+            </button>
+          )}
         </div>
       )}
 
-      <ScrollArea className="min-h-0 flex-1">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="flex min-w-0 flex-col divide-y divide-border/50">
-          {/* Simplified Comment Composer — paste images directly (D8) */}
-          <div className="flex flex-col gap-2 p-3.5">
-            <Textarea
-              data-drawer-comment-input
-              rows={2}
-              value={commentText}
-              onChange={(e) => onCommentTextChange(e.target.value)}
-              onPaste={(e) => {
-                const file = Array.from(e.clipboardData?.files ?? []).find((f) =>
-                  f.type.startsWith("image/"),
-                );
-                if (!file) return;
-                e.preventDefault();
-                const dt = new DataTransfer();
-                dt.items.add(file);
-                const synthetic = {
-                  target: { files: dt.files, value: "" },
-                } as unknown as ChangeEvent<HTMLInputElement>;
-                onFileAttach(synthetic);
-              }}
+          {/* Unified Comment Composer — paste or upload screenshots */}
+          <div className="p-3">
+            <CommentComposer
+              inputDataAttr="data-drawer-comment-input"
+              submitDataAttr="data-drawer-comment-submit"
               placeholder={t("canvas.commentPlaceholder")}
-              className="resize-none text-xs"
+              submitLabel={t("canvas.postComment")}
+              hint={
+                selectedElementsCount > 0
+                  ? `已关联 ${selectedElementsCount} 个元素 · 可粘贴/上传图片`
+                  : "可粘贴或上传截图"
+              }
+              onSubmit={onSubmitDrawerComment}
             />
-            {attachment && (
-              <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/60 px-2 py-1 text-[11px]">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  {attachment.dataUrl && (
-                    <img
-                      src={attachment.dataUrl}
-                      alt={attachment.label}
-                      className="size-5 shrink-0 rounded object-cover"
-                    />
-                  )}
-                  <span className="truncate">{attachment.label}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={onClearAttachment}
-                  className="rounded p-0.5 text-muted-foreground hover:text-foreground"
-                >
-                  <XIcon className="size-3" />
-                </button>
-              </div>
-            )}
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] text-muted-foreground">
-                {selectedElementsCount > 0
-                  ? `已自动关联 ${selectedElementsCount} 个已选元素 · 支持直接粘贴图片`
-                  : "支持直接粘贴图片"}
-              </span>
-              <Button
-                size="xs"
-                data-drawer-comment-submit
-                disabled={!commentText.trim()}
-                onClick={() => void onSubmitDrawerComment()}
-              >
-                {t("canvas.postComment")}
-              </Button>
-            </div>
           </div>
 
           {/* Comment Threads */}
@@ -270,7 +247,6 @@ export function CanvasCommentsDrawer({
                         updatedAt: c.updatedAt,
                       },
                     ];
-              const replyDraft = replyDraftByCommentId[c.id] ?? "";
 
               return (
                 <div
@@ -421,32 +397,33 @@ export function CanvasCommentsDrawer({
                     })}
                   </div>
 
-                  {/* Reply Input */}
+                  {/* Douyin-style On-Demand Reply Composer */}
                   {!isClosed && (
-                    <div className="flex items-center gap-1.5 pt-0.5">
-                      <Input
-                        value={replyDraft}
-                        onChange={(e) => onReplyDraftChange(c.id, e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && !e.shiftKey && replyDraft.trim()) {
-                            e.preventDefault();
-                            onReplySubmit(c.id, replyDraft.trim());
-                          }
-                        }}
-                        placeholder={t("canvas.commentReplyPlaceholder")}
-                        className="h-7 text-xs"
-                      />
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={!replyDraft.trim()}
-                        onClick={() => {
-                          if (!replyDraft.trim()) return;
-                          onReplySubmit(c.id, replyDraft.trim());
-                        }}
-                      >
-                        {t("canvas.commentReplySend")}
-                      </Button>
+                    <div className="pt-0.5">
+                      {replyingCommentId === c.id ? (
+                        <CommentComposer
+                          autoFocus
+                          compact
+                          rows={2}
+                          placeholder={t("canvas.commentReplyPlaceholder")}
+                          submitLabel={t("canvas.commentReplySend")}
+                          cancelLabel={t("common.cancel")}
+                          onCancel={() => setReplyingCommentId(null)}
+                          onSubmit={async (body, attachments) => {
+                            await onReplySubmit(c.id, body, attachments);
+                            setReplyingCommentId(null);
+                          }}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setReplyingCommentId(c.id)}
+                          className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                        >
+                          <CornerDownLeftIcon className="size-3" />
+                          <span>追评 / 回复</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -454,7 +431,7 @@ export function CanvasCommentsDrawer({
             })
           )}
         </div>
-      </ScrollArea>
+      </div>
 
       {checkedCommentIds.length > 0 && (
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/60 bg-muted/40 px-3.5 py-2.5 text-xs">

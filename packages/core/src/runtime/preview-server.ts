@@ -68,16 +68,10 @@ export interface PreviewServerStatusItem extends ManagedServerRecord {
   alive: boolean;
 }
 
-export type DsLanguageSection = "overview" | "colors" | "typography" | "spacing" | "motion";
+export type DsLanguageSection = "colors" | "typography" | "spacing" | "motion";
 export type DsLanguageLocale = "zh-CN" | "en";
 
-const DS_LANGUAGE_SECTIONS: DsLanguageSection[] = [
-  "overview",
-  "colors",
-  "typography",
-  "spacing",
-  "motion",
-];
+const DS_LANGUAGE_SECTIONS: DsLanguageSection[] = ["colors", "typography", "spacing", "motion"];
 
 export interface DsFlatTokenItem {
   path: string;
@@ -451,6 +445,7 @@ async function buildWorkspaceStylesCss(
   if (resolvedDs) {
     for (const up of resolvedDs.upstreams) {
       scanPairs.push({ base: up.rootDir, dir: path.join(up.rootDir, "code") });
+      scanPairs.push({ base: up.rootDir, dir: path.join(up.rootDir, "collections") });
     }
   }
 
@@ -578,6 +573,7 @@ function renderStageHtml(input: {
   appId?: string;
   stylesQuery?: string;
   mode: RenderMode;
+  theme?: "light" | "dark";
   props?: Record<string, unknown>;
   label?: string;
   title?: string;
@@ -611,6 +607,7 @@ function renderStageHtml(input: {
     <link rel="icon" href="data:," />
     <title>${escapeHtmlAttr(input.title ?? `${builtin.payload.snapshot.manifest.name} · ${builtin.section}`)}</title>
     <link rel="stylesheet" href="${escapeHtmlAttr(input.basePrefix)}/__murasaki/styles.css${escapeHtmlAttr(stylesQuery)}" />
+    <style>html,body{margin:0;padding:0;}</style>
     <script type="importmap">${serializeForInlineScript(importMap)}</script>
   </head>
   <body>
@@ -632,19 +629,33 @@ function renderStageHtml(input: {
     ...(input.moduleUrl ? { moduleUrl: input.moduleUrl } : {}),
     ...(input.exportName ? { exportName: input.exportName } : {}),
     mode: input.mode,
+    ...(input.theme ? { theme: input.theme } : {}),
     ...(input.props ? { props: input.props } : {}),
     ...(input.label ? { label: input.label } : {}),
     basePrefix: input.basePrefix,
   };
+  const htmlThemeAttrs =
+    input.theme === "dark"
+      ? ' class="dark" data-theme="dark" style="color-scheme:dark"'
+      : input.theme === "light"
+        ? ' data-theme="light" style="color-scheme:light"'
+        : "";
+  const bodyBgCss =
+    input.theme === "dark"
+      ? "html,body{margin:0;padding:0;background:#0d0e10;color:#ededef;}"
+      : input.theme === "light"
+        ? "html,body{margin:0;padding:0;background:#ffffff;color:#0f172a;}"
+        : "html,body{margin:0;padding:0;}";
 
   return `<!doctype html>
-<html lang="en">
+<html lang="en"${htmlThemeAttrs}>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:," />
     <title>${escapeHtmlAttr(input.title ?? input.file ?? "Preview")}</title>
     <link rel="stylesheet" href="${escapeHtmlAttr(input.basePrefix)}/__murasaki/styles.css${escapeHtmlAttr(stylesQuery)}" />
+    <style>${bodyBgCss}</style>
     <script type="importmap">${serializeForInlineScript(importMap)}</script>
   </head>
   <body>
@@ -764,7 +775,7 @@ export async function resolveDefaultWorkspaceEntry(
     return {
       kind: "ds-language",
       dsId: firstSource.id,
-      section: "overview",
+      section: "colors",
       locale: "zh-CN",
       sourceKind: firstSource.kind,
     };
@@ -1425,13 +1436,18 @@ export default ${JSON.stringify(rawCss)};
         return;
       }
       const exportName = reqUrl.searchParams.get("export")?.trim() || undefined;
-      const sourceParam = reqUrl.searchParams.get("source")?.trim() || undefined;
+      const sourceParam =
+        (reqUrl.searchParams.get("source") ?? reqUrl.searchParams.get("dsSource"))?.trim() ||
+        undefined;
       const appIdParam = reqUrl.searchParams.get("appId")?.trim() || undefined;
       const rawMode = reqUrl.searchParams.get("mode")?.trim();
       const mode: RenderMode =
         rawMode === "component" || rawMode === "present" || rawMode === "standalone"
           ? rawMode
           : "canvas";
+      const rawTheme = reqUrl.searchParams.get("theme")?.trim();
+      const theme: "light" | "dark" | undefined =
+        rawTheme === "dark" ? "dark" : rawTheme === "light" ? "light" : undefined;
       const label = reqUrl.searchParams.get("label")?.trim() || undefined;
       const title = reqUrl.searchParams.get("title")?.trim() || fileParam;
 
@@ -1477,6 +1493,7 @@ export default ${JSON.stringify(rawCss)};
             exportName,
             appId: appIdParam,
             mode,
+            theme,
             props: initialProps,
             label,
             title,
