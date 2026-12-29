@@ -7,4 +7,3 @@ allowBuilds:
   esbuild: true
   "@tailwindcss/oxide": true
 minimumReleaseAgeExclude:
-  - '@reflux-studio/porto@0.1.0 || 0.1.1 || 0.1.2'
