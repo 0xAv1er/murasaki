@@ -11,7 +11,7 @@ extraResources:
     to: icon.png
 publish:
   provider: github
-  owner: reflux-studio
+  owner: Xav1erSue
   repo: murasaki
 mac:
   icon: build/icon.icns
