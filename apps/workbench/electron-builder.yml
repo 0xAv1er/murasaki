@@ -11,7 +11,7 @@ extraResources:
     to: icon.png
 publish:
   provider: github
-  owner: hixav1er
+  owner: 0xAv1er
   repo: murasaki
 mac:
   icon: build/icon.icns
